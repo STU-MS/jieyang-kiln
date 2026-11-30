@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { f, t } from '../content/text'
 import { store, useSession } from '../game/session'
 import { createClayRig, SPLIT_SECONDS, type ClayRig } from '../render/clay'
+import { hideAllParts } from '../render/partStore'
 import { useStudio } from '../render/StudioScene'
 import { clampDivider, PARTS, toDividers, toSplit } from '../sim/split'
 
@@ -23,6 +24,8 @@ export function SplitStage({
   const split = session.s1_split
 
   useStudio((studio) => {
+    // 重开一局回到拆泥：上一局残留的部位网格收起来（rig 留着，下一轮进捏直接用）
+    hideAllParts()
     const rig = createClayRig({ label: (p) => t(`split.part.${p}`) })
     rig.group.position.copy(studio.tableTop)
     studio.scene.add(rig.group)

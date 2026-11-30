@@ -7,6 +7,7 @@ import type { Part, Split } from '../game/types'
 import { PARTS } from '../sim/split'
 import { poseOf, poseYaw } from '../sim/shape'
 import { chunkRadius, chunkVolume, createClayMaterial, SPLIT_ANIM, SPLIT_SECONDS } from './clay'
+import { uvDensityOf } from './glazeSurface'
 import { createClayBlob, type BlobBall, type ClayBlob } from './metaball'
 
 /**
@@ -92,7 +93,20 @@ export interface PartRig {
   hidePart(part: Part): void
   /** 该部位在画面里的中心与半径（世界坐标）：镜头聚焦用 */
   frameOf(part: Part): { center: THREE.Vector3; radius: number; pitch: number } | null
+  /** 上釉层用：每个部位的主网格与 UV 密度（UV 单位 / 世界单位），釉层网格挂在它下面 */
+  paintTargets(): PaintTarget[]
   dispose(): void
+}
+
+/** 上釉需要的最小信息：画在哪、密度多少（换算笔刷世界半径用）。 */
+export interface PaintTarget {
+  readonly part: Part
+  /** 部位主网格：釉层网格作为它的子对象，跟着形变、缩放、摆放走 */
+  readonly mesh: THREE.Mesh
+  /** 主网格的几何（共享顶点与 morph delta，索引是本部位的） */
+  readonly geometry: THREE.BufferGeometry
+  /** UV 单位 / 世界单位（未乘 holder 缩放） */
+  readonly uvPerUnit: number
 }
 
 interface PartSlot {
@@ -119,6 +133,8 @@ interface PartSlot {
   readonly pivot: THREE.Vector3
   /** 部位自身（静置、中性形变）的体积：显示缩放由泥块体积反解 */
   readonly volume: number
+  /** UV 密度（UV 单位 / 世界单位，未乘 holder 缩放）：上釉笔刷换算世界半径用 */
+  readonly uvPerUnit: number
   /** 体积反解出来的显示缩放（拆泥占比变了才变） */
   displayScale: number
   /** 形变后的体积补偿缩放：滑杆只改形，不改泥量 */
@@ -192,6 +208,9 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
     // morph 法线不同步（原生 target 的法线删掉，避免与生成式 target 数量对不上）；顶点法线仍在，光照够用
     delete geo.morphAttributes.normal
 
+    // 上釉笔刷要把 UV 半径换算成世界半径：把位置与 UV 摊平成普通数组，按部位各算一次密度
+    const surface = flatSurface(geo)
+
     for (const part of PARTS) {
       const idx = triangles[part]
       if (idx.length === 0) {
@@ -257,6 +276,7 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
         index: partIdx,
         pivot: bounds.center.clone(),
         volume: restVolume,
+        uvPerUnit: uvDensityOf(surface.uv, surface.position, partIdx),
         halfExtent: Math.max(bounds.half.x, bounds.half.y, bounds.half.z),
         clusters,
         balls: flat,
@@ -516,6 +536,14 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
       slot.morphScale = Math.min(Math.max(ratio, 0.6), 1.6)
       slot.holder.scale.setScalar(slot.displayScale * slot.morphScale)
     },
+    paintTargets() {
+      const out: PaintTarget[] = []
+      for (const part of PARTS) {
+        const slot = slots[part]
+        if (slot) out.push({ part, mesh: slot.mesh, geometry: slot.geometry, uvPerUnit: slot.uvPerUnit })
+      }
+      return out
+    },
     dispose() {
       disposed = true
       for (const part of PARTS) {
@@ -553,6 +581,25 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
 }
 
 // ─── 网格切分 ───
+
+/**
+ * 把位置与 UV 摊平成普通数组。GLTF 的 UV 可能是 InterleavedBufferAttribute，
+ * 直接按 stride 下标取会错位，统一走 getX/getY。
+ */
+function flatSurface(geo: THREE.BufferGeometry): { position: Float32Array; uv: Float32Array } {
+  const pos = geo.attributes.position
+  const uv = geo.attributes.uv
+  const position = new Float32Array(pos.count * 3)
+  const uvs = new Float32Array(pos.count * 2)
+  for (let i = 0; i < pos.count; i++) {
+    position[i * 3] = pos.getX(i)
+    position[i * 3 + 1] = pos.getY(i)
+    position[i * 3 + 2] = pos.getZ(i)
+    uvs[i * 2] = uv.getX(i)
+    uvs[i * 2 + 1] = uv.getY(i)
+  }
+  return { position, uv: uvs }
+}
 
 function skeletonNames(mesh: THREE.SkinnedMesh): string[] {
   return mesh.skeleton.bones.map((b) => b.name)

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SHAPE_CENTER, SHAPE_PARTS, poseUnlocked, shapeSliders } from '../sim/shape'
+import { createLayer, paintDab } from '../sim/glaze'
 
 /**
  * 会话 store 的行为测试。localStorage 用内存替身（外部边界才用替身，testing.md）。
@@ -207,5 +208,61 @@ describe('会话：② 捏（形态滑杆 + 出生动画）', () => {
     }).not.toThrow()
     expect(store.get().session.s2_shape.animated.head).toBe(true)
     expect(store.get().canSave).toBe(false)
+  })
+})
+
+describe('会话：⑥ 上釉与重开', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function painted() {
+    const layer = createLayer(8, 8)
+    paintDab(layer, { x: 4.5, y: 4.5, radius: 2, glazeId: 1 })
+    return layer
+  }
+
+  it('一笔涂完就落盘，重载后釉种与厚度逐字节相同', async () => {
+    const map = installStorage()
+    const a = await freshModule()
+    const layer = painted()
+    a.store.setGlaze(layer)
+    expect(map.has('jieyang.taosu.save')).toBe(true)
+
+    const b = await freshModule()
+    const back = b.store.get().session.s6_glaze
+    expect(back).toBeDefined()
+    expect(Array.from(back!.glazeIds)).toEqual(Array.from(layer.glazeIds))
+    expect(Array.from(back!.thickness)).toEqual(Array.from(layer.thickness))
+    expect(back!.width).toBe(8)
+  })
+
+  it('擦成空白：釉层字段移除，存档里不留一块空贴图', async () => {
+    installStorage()
+    const { store } = await freshModule()
+    store.setGlaze(painted())
+    expect(store.get().session.s6_glaze).toBeDefined()
+    store.setGlaze(createLayer(8, 8))
+    expect(store.get().session.s6_glaze).toBeUndefined()
+  })
+
+  it('重开一局：新 id、默认比例、滑杆回中性、釉层清空，并立即落盘', async () => {
+    installStorage()
+    const a = await freshModule()
+    a.store.confirm()
+    a.store.markAnimated('head')
+    a.store.setGlaze(painted())
+    const before = a.store.get().session
+
+    a.store.restart()
+    const s = a.store.get().session
+    expect(s.id).not.toBe(before.id)
+    expect(s.s1_confirmed).toBe(false)
+    expect(s.s1_split).toEqual({ head: 0.2, body: 0.4, arms: 0.15, legs: 0.25 })
+    expect(s.s2_shape.animated.head).toBe(false)
+    expect(s.s6_glaze).toBeUndefined()
+
+    const b = await freshModule()
+    expect(b.store.get().session).toEqual(s)
   })
 })
