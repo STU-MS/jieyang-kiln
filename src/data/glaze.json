@@ -1,8 +1,14 @@
 {
-  "version": 1,
-  "canvas": 512,
+  "version": 2,
+  "canvas": 1024,
   "maxLayers": 3,
   "thicknessShade": [1, 0.88, 0.78],
+  "brush": {
+    "minUv": 0.003,
+    "maxUv": 0.03,
+    "defaultUv": 0.012,
+    "comment": "笔刷半径以 UV 为单位（1024 画布下 3–30 px，约合全身 0.5–5 cm）。用 UV 而不是屏幕像素：笔刷在坯体上的实际大小不随镜头缩放变化，像一支真的笔"
+  },
   "rawSource": "生釉色为推断：来源只给成品色（设计文档 §2.6）",
   "bare": {
     "id": 0,
