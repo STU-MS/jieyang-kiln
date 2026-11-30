@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { newSession, type GameSession, type Part } from './types'
+import { newSession, type GameSession, type GlazeLayer, type Part } from './types'
 import { defaultSplit } from '../sim/split'
 import { clampShapeValue, defaultShapeState } from '../sim/shape'
+import { isEmpty } from '../sim/glaze'
 import { loadSession, writeSession } from '../persist/storage'
 
 interface Snap {
@@ -102,6 +103,31 @@ export const store = {
       emit()
     }
     return ok
+  },
+  /**
+   * ⑥ 上釉：整块釉层落盘（一笔一次，不在 pointermove 里写）。
+   * 全空 = 没上过釉，字段移除，别拿一块空贴图占存档。
+   */
+  setGlaze(layer: GlazeLayer): void {
+    const s = boot()
+    if (isEmpty(layer)) {
+      if (s.session.s6_glaze === undefined) return
+      const { s6_glaze: _drop, ...rest } = s.session
+      commit(rest)
+      return
+    }
+    commit({ ...s.session, s6_glaze: layer })
+  },
+  /** 把釉层清掉（全部擦除 / 重来时用），字段移除。 */
+  clearGlaze(): void {
+    const s = boot()
+    if (s.session.s6_glaze === undefined) return
+    const { s6_glaze: _drop, ...rest } = s.session
+    commit(rest)
+  },
+  /** 重开一局：新 id、默认比例、滑杆回中性、釉层清空，立即落盘。 */
+  restart(): void {
+    commit(newSession(freshId(), defaultSplit()))
   },
 }
 

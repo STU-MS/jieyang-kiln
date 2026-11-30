@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { t } from '../content/text'
+import { f, t } from '../content/text'
 import { store, useSession } from '../game/session'
 import type { Part } from '../game/types'
 import { createClayRig, type ClayRig } from '../render/clay'
-import { BIRTH_SECONDS, createPartRig, type PartRig } from '../render/parts'
+import { acquirePartRig } from '../render/partStore'
+import { BIRTH_SECONDS, type PartRig } from '../render/parts'
 import { useStudio } from '../render/StudioScene'
 import type { Studio } from '../render/studio'
 import { PARTS } from '../sim/split'
-import { defaultShapeState, morphWeights, shapeSliders } from '../sim/shape'
+import { defaultShapeState, morphWeights, poseUnlocked, shapeSliders } from '../sim/shape'
 
 /**
  * ② 捏：点工位上的泥块 → 播「泥块 → 默认部位」的出生动画 → 右侧抽屉滑出、滑杆可用。
  * 动画期间不接受新的点选；已出生过的部位再点直接开抽屉（形状保持）。
  */
-export function ShapeStage({ onBack }: { onBack: () => void }) {
+export function ShapeStage({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const { session, canSave, discarded } = useSession()
   const [openPart, setOpenPart] = useState<Part | null>(null)
   const [busy, setBusy] = useState<Part | null>(null)
@@ -36,8 +37,8 @@ export function ShapeStage({ onBack }: { onBack: () => void }) {
     clay.showChunks()
     studio.scene.add(clay.group)
 
-    const parts = createPartRig({ tableTop: studio.tableTop })
-    studio.scene.add(parts.group)
+    // 部位网格全阶段共用：上釉阶段要接着用同一份（见 render/partStore）
+    const parts = acquirePartRig(studio)
 
     studioRef.current = studio
     clayRef.current = clay
@@ -48,9 +49,12 @@ export function ShapeStage({ onBack }: { onBack: () => void }) {
       .then(() => {
         const s = store.get().session
         parts.setSplit(s.s1_split)
-        // 读档恢复：出生过的部位直接成形，对应的泥块让位
+        // 读档恢复：出生过的部位直接成形，对应的泥块让位；没出生的收起来（从上一局残留的状态）
         for (const part of PARTS) {
-          if (!s.s2_shape.animated[part]) continue
+          if (!s.s2_shape.animated[part]) {
+            parts.hidePart(part)
+            continue
+          }
           parts.showPart(part)
           parts.setWeights(part, morphWeights(part, s.s2_shape[part]))
           clay.setChunkVisible(part, false)
@@ -164,10 +168,10 @@ export function ShapeStage({ onBack }: { onBack: () => void }) {
       canvas?.removeEventListener('pointermove', onMove)
       canvas?.removeEventListener('pointerup', onUp)
       studio.setSideInset(0)
+      // 部位 rig 是共享的（下一阶段接着用），这里只收本阶段自己建的泥块；
+      // 部位网格与材质留在场景里，由 StudioScene 卸载时统一释放。
       studio.scene.remove(clay.group)
-      studio.scene.remove(parts.group)
       clay.dispose()
-      parts.dispose()
       studioRef.current = null
       clayRef.current = null
       partsRef.current = null
@@ -222,6 +226,8 @@ export function ShapeStage({ onBack }: { onBack: () => void }) {
   }
 
   const values = openPart ? session.s2_shape[openPart] : null
+  const done = poseUnlocked(session)
+  const missing = PARTS.filter((p) => !session.s2_shape.animated[p]).length
 
   return (
     <>
@@ -235,6 +241,9 @@ export function ShapeStage({ onBack }: { onBack: () => void }) {
             </button>
             <button type="button" className="ghost" onClick={restart}>
               {t('shape.reset')}
+            </button>
+            <button type="button" disabled={!done} onClick={onNext}>
+              {done ? t('shape.next.glaze') : f('shape.next.wait', { n: missing })}
             </button>
           </div>
         </div>
