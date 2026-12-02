@@ -8,6 +8,7 @@ import { PARTS } from '../sim/split'
 import { poseOf, poseYaw } from '../sim/shape'
 import { chunkRadius, chunkVolume, createClayMaterial, SPLIT_ANIM, SPLIT_SECONDS } from './clay'
 import { createClayBlob, type BlobBall, type ClayBlob } from './metaball'
+import { statureDelta } from './stature'
 
 /**
  * ② 捏：人物部位网格。
@@ -1049,6 +1050,23 @@ function generateMorphs(
     })
   }
 
+  // 身体高矮：躯干沿竖直轴缩放，截面按体积守恒收放
+  // 原生 height_tall / height_short 是全身身高 morph——躯干那部分主要是整体上移
+  //（平均 +0.55 m，包围盒只从 0.643 m 拉到 0.868 m），拖起来像「挪位置 + 变大小」，
+  // 所以高矮改成运行时按骨骼权重生成，只用 pelvis / spine / clavicle 的顶点。
+  const bodyPivot = bodyPivotOf(geo, partOfVertex)
+  if (bodyPivot) {
+    const pivot = bodyPivot
+    const stature = (k: number) => (v: number, x: number, y: number, z: number) => {
+      const w = weightWhere(v, (n) => n === 'pelvis' || n === 'Root' || n.startsWith('spine_') || n.startsWith('clavicle_'))
+      if (w <= 0) return null
+      const d = statureDelta({ x: x - pivot.x, y: y - pivot.y, z: z - pivot.z }, k)
+      return new THREE.Vector3(d.x, d.y, d.z).multiplyScalar(w)
+    }
+    add('gen_body_height_tall', stature(1.12))
+    add('gen_body_height_short', stature(1 / 1.12))
+  }
+
   // 肩宽：锁骨 / 上臂权重区沿 x 往外开
   if (spinePivot) {
     const cx = spinePivot.x
@@ -1134,6 +1152,27 @@ function pushLimbMorphs(
   add(lengthName, scale(1.12, 1 / Math.sqrt(1.12)))
   // 粗细：径向变粗 12%，轴向按 1/1.12² 缩短（体积不变）
   add(thicknessName, scale(1 / (1.12 * 1.12), 1.12))
+}
+
+/**
+ * 躯干高矮的缩放支点：水平取包围盒中心、竖直取底面。
+ * 支点在底面时变高只往上长，不会把胯部压进台面里。
+ */
+function bodyPivotOf(geo: THREE.BufferGeometry, partOfVertex: readonly Part[]): THREE.Vector3 | null {
+  const pos = geo.attributes.position
+  const min = new THREE.Vector3(Infinity, Infinity, Infinity)
+  const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity)
+  for (let v = 0; v < pos.count; v++) {
+    if (partOfVertex[v] !== 'body') continue
+    min.x = Math.min(min.x, pos.getX(v))
+    min.y = Math.min(min.y, pos.getY(v))
+    min.z = Math.min(min.z, pos.getZ(v))
+    max.x = Math.max(max.x, pos.getX(v))
+    max.y = Math.max(max.y, pos.getY(v))
+    max.z = Math.max(max.z, pos.getZ(v))
+  }
+  if (!Number.isFinite(min.x)) return null
+  return new THREE.Vector3((min.x + max.x) / 2, min.y, (min.z + max.z) / 2)
 }
 
 /** 判定「脸朝哪边」：头部前半张脸的顶点在水平面上偏出去最多的方向。 */

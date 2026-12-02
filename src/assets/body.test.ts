@@ -71,6 +71,39 @@ describe('人物网格的滑杆数据', () => {
     }
   })
 
+  it('滑杆 morph 只能就地变形，不能整体搬运部位', async () => {
+    // 全身身高 morph（height_tall / height_short）拿来当部位高矮时，躯干顶点平均被平移
+    // 0.24–0.44 m：拖滑杆看到的是部位挪了位置、顺带变了一点大小，而不是「变高」。
+    // 部位滑杆的位移必须围绕自身，整体平移量压到 2 cm 以内。
+    const mesh = findMorphMesh(await loadBody())
+    expect(mesh).not.toBeNull()
+
+    const dictionary = mesh!.morphTargetDictionary ?? {}
+    const targets = mesh!.geometry.morphAttributes.position ?? []
+    for (const name of nativeMorphs()) {
+      const index = dictionary[name]
+      if (index === undefined) continue
+      const attr = targets[index] as unknown as { count: number; getX(i: number): number; getY(i: number): number; getZ(i: number): number }
+      let moved = 0
+      let sumX = 0
+      let sumY = 0
+      let sumZ = 0
+      for (let i = 0; i < attr.count; i++) {
+        const x = attr.getX(i)
+        const y = attr.getY(i)
+        const z = attr.getZ(i)
+        if (x === 0 && y === 0 && z === 0) continue
+        moved++
+        sumX += x
+        sumY += y
+        sumZ += z
+      }
+      if (moved === 0) continue
+      const mean = Math.hypot(sumX / moved, sumY / moved, sumZ / moved)
+      expect(mean, `${name} 整体平移 ${mean.toFixed(3)} m：拖滑杆会挪走整个部位，不是就地变形`).toBeLessThan(0.02)
+    }
+  })
+
   it('gen_* 不进 GLB：这些 target 由运行时按骨骼权重生成', async () => {
     const gltf = await loadBody()
     const names: string[] = []

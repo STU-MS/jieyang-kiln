@@ -145,11 +145,11 @@
           "text": "shape.body.height",
           "channels": [
             {
-              "morph": "height_tall",
+              "morph": "gen_body_height_tall",
               "dir": 1
             },
             {
-              "morph": "height_short",
+              "morph": "gen_body_height_short",
               "dir": -1
             }
           ]
