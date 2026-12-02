@@ -10,7 +10,7 @@
  */
 import { NodeIO } from '@gltf-transform/core'
 import { KHRMeshQuantization } from '@gltf-transform/extensions'
-import { prune, dedup } from '@gltf-transform/functions'
+import { prune, dedup, sparse } from '@gltf-transform/functions'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,9 +67,17 @@ for (const mesh of scene.listMeshes()) {
     if (targets.length !== names.length) {
       throw new Error(`morph 数量对不上：targets ${targets.length} / targetNames ${names.length}`)
     }
-    targets.forEach((target, i) => {
-      if (!keepIdx.includes(i)) prim.removeTarget(target)
-    })
+    const keepTargets = new Set(
+      keepIdx.map((i) => targets[i]).filter((target) => target !== undefined),
+    )
+    for (const target of targets) {
+      if (keepTargets.has(target)) {
+        // 滑杆只改顶点位置：morph 法线运行时也不用（parts.ts 会删掉），留着白白占一半体积
+        if (target.getAttribute('NORMAL')) target.setAttribute('NORMAL', null)
+      } else {
+        prim.removeTarget(target)
+      }
+    }
   }
   mesh.setExtras({ ...mesh.getExtras(), targetNames: keepIdx.map((i) => names[i]) })
   // 默认权重数组也要跟着裁：three 会按它写 morphTargetInfluences，长度对不上就丢掉所有 target 名
@@ -77,10 +85,33 @@ for (const mesh of scene.listMeshes()) {
   if (weights.length !== keepIdx.length) mesh.setWeights(keepIdx.map((i) => weights[i] ?? 0))
 }
 
-await doc.transform(prune(), dedup())
+/** 某条 morph 里非零的顶点数：全零的 target 在游戏里就是「滑杆拖了没反应」。 */
+function nonZeroDeltas(target) {
+  const accessor = target.getAttribute('POSITION')
+  const array = accessor.getArray()
+  let count = 0
+  for (let i = 0; i < array.length; i++) if (array[i] !== 0) count++
+  return count
+}
+
+await doc.transform(sparse({ ratio: 0 }), prune(), dedup())
 
 const io = new NodeIO().registerExtensions([KHRMeshQuantization])
 const glb = await io.writeBinary(doc)
+
+// 写档后自检：任何一条保留的 morph 全零都是数据错，直接失败，别静默产出不能动的滑杆。
+// 必须回读写出来的字节——丢数据发生在写稀疏 accessor 这一步，只查内存里的文档查不出来。
+const written = await io.readBinary(glb)
+for (const mesh of written.getRoot().listMeshes()) {
+  const names = mesh.getExtras().targetNames ?? []
+  for (const prim of mesh.listPrimitives()) {
+    prim.listTargets().forEach((target, i) => {
+      const nonzero = nonZeroDeltas(target)
+      if (nonzero === 0) throw new Error(`morph ${names[i]} 全零：源文件或裁剪流程把它弄丢了`)
+    })
+  }
+}
+
 writeFileSync(output, glb)
 console.log(`输入 ${input} → 输出 ${output}`)
 console.log(`保留 morph：${[...KEEP].join(', ')}`)

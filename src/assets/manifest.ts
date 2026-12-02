@@ -16,7 +16,9 @@ export const assets: Record<AssetId, AssetEntry> = {
     source: 'https://grab3d.com/models/tools/basement-workshop/',
   },
   // 人物基础网格：kblood/CharacterCreator 的 MakeHuman CC0 导出，再用 tools/build-body.mjs 裁掉贴图、
-  // 五官小件与用不到的 morph（裁剪后 1.6 MB / gzip 821 KB，20 个 morph、53 根骨、带 UV）。
+  // 五官小件与用不到的 morph（裁剪后 3.1 MB / gzip 849 KB，20 个 morph、53 根骨、带 UV）。
+  // morph 必须存成稠密 accessor：源文件里的稀疏 morph 经 gltf-transform 写回会整条丢值，
+  // 表现就是「滑杆拖了没反应」（src/assets/body.test.ts 守着这条）。
   // 许可依据该仓库 LICENSE-NOTES.md：output/ 下 GLB 与 joints 侧车为 CC0-1.0，GPL 只覆盖代码，不取代码。
   'body.clay': {
     id: 'body.clay',
