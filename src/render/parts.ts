@@ -800,11 +800,12 @@ function buildCap(geo: THREE.BufferGeometry, tris: readonly number[], lift: numb
   for (const [name, attr] of Object.entries(geo.morphAttributes)) {
     const deltas = new Float32Array(count * 3)
     const src = attr[0] as THREE.BufferAttribute
+    const scale = morphScaleOf(src)
     for (let i = 0; i < count; i++) {
       const v = order[i]
-      deltas[i * 3] = src.getX(v)
-      deltas[i * 3 + 1] = src.getY(v)
-      deltas[i * 3 + 2] = src.getZ(v)
+      deltas[i * 3] = src.getX(v) * scale
+      deltas[i * 3 + 1] = src.getY(v) * scale
+      deltas[i * 3 + 2] = src.getZ(v) * scale
     }
     cap.morphAttributes[name] = [new THREE.BufferAttribute(deltas, 3)]
   }
@@ -834,6 +835,21 @@ function boundsOf(geo: THREE.BufferGeometry, idx: ArrayLike<number>): Bounds {
 }
 
 /**
+ * morph delta 的读取比例。KHR_mesh_quantization 的 target 是 normalized 整数（Int16Array 等），
+ * 渲染时由 GPU 归一化，但 JS 里直接读数组拿到的是原始整数（可达 ±32767）。
+ * 任何在 JS 里使用 delta 的地方（体积、封口复制）都要乘这个系数，否则会按「几万倍」算。
+ */
+function morphScaleOf(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): number {
+  if (!attr.normalized) return 1
+  const array = attr.array
+  if (array instanceof Int8Array) return 1 / 127
+  if (array instanceof Uint8Array) return 1 / 255
+  if (array instanceof Int16Array) return 1 / 32767
+  if (array instanceof Uint16Array) return 1 / 65535
+  return 1
+}
+
+/**
  * 部位体积（三角形四面体带符号求和）。部位是按骨骼权重切开的开口网格，
  * 这里以包围盒中心为锥顶把切面补齐——对本游戏「泥量 → 尺寸」的换算够用，也不依赖封口片。
  */
@@ -854,8 +870,9 @@ function volumeOf(
     base.fromBufferAttribute(pos, v)
     out.copy(base)
     for (let m = 0; m < morphs.length; m++) {
-      const w = influences[m] ?? 0
-      if (!w) continue
+      const rawWeight = influences[m] ?? 0
+      if (!rawWeight) continue
+      const w = rawWeight * morphScaleOf(morphs[m])
       const arr = morphs[m].array
       if (relative) {
         out.x += arr[v * 3] * w
