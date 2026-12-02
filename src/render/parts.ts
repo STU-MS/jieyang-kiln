@@ -796,19 +796,21 @@ function buildCap(geo: THREE.BufferGeometry, tris: readonly number[], lift: numb
   const cap = new THREE.BufferGeometry()
   cap.setAttribute('position', new THREE.BufferAttribute(position, 3))
   cap.setIndex(tris.map((v) => remap.get(v)!))
-  // morph delta 照抄一份，顺序与部位网格的 morphTargetDictionary 一致
-  for (const [name, attr] of Object.entries(geo.morphAttributes)) {
+  // morph delta 逐条照抄，条数与顺序必须与部位网格的 morphTargetDictionary 一致：
+  // 每个 target 对应一个 BufferAttribute，拼成一条数组赋给 morphAttributes.position。
+  // 只抄第一条会让封口面只跟 target 0 动——其余滑杆一拉，皮肤走了封口留在原地。
+  // 用 getX/Y/Z 读：normalized 整数会自己归一化成米，与渲染用的值一致。
+  const sources = geo.morphAttributes.position ?? []
+  cap.morphAttributes.position = sources.map((src) => {
     const deltas = new Float32Array(count * 3)
-    const src = attr[0] as THREE.BufferAttribute
-    const scale = morphScaleOf(src)
     for (let i = 0; i < count; i++) {
       const v = order[i]
-      deltas[i * 3] = src.getX(v) * scale
-      deltas[i * 3 + 1] = src.getY(v) * scale
-      deltas[i * 3 + 2] = src.getZ(v) * scale
+      deltas[i * 3] = src.getX(v)
+      deltas[i * 3 + 1] = src.getY(v)
+      deltas[i * 3 + 2] = src.getZ(v)
     }
-    cap.morphAttributes[name] = [new THREE.BufferAttribute(deltas, 3)]
-  }
+    return new THREE.BufferAttribute(deltas, 3)
+  })
   cap.morphTargetsRelative = geo.morphTargetsRelative
   cap.computeVertexNormals()
   return cap
@@ -835,9 +837,10 @@ function boundsOf(geo: THREE.BufferGeometry, idx: ArrayLike<number>): Bounds {
 }
 
 /**
- * morph delta 的读取比例。KHR_mesh_quantization 的 target 是 normalized 整数（Int16Array 等），
- * 渲染时由 GPU 归一化，但 JS 里直接读数组拿到的是原始整数（可达 ±32767）。
- * 任何在 JS 里使用 delta 的地方（体积、封口复制）都要乘这个系数，否则会按「几万倍」算。
+ * 直接读 morph delta 原始数组时的归一化系数。KHR_mesh_quantization 的 target 是
+ * normalized 整数（Int16Array 等），`BufferAttribute.getX()` 会自动归一化，
+ * 但绕过 getX、直接下标 `.array[midx]` 拿到的是 ±32767 的原始整数，必须乘这个系数。
+ * 体积积分为了性能直接读数组，所以需要它；封口照拄用 getX/Y/Z，不需再乘。
  */
 function morphScaleOf(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): number {
   if (!attr.normalized) return 1
