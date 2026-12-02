@@ -36,3 +36,4 @@
 
 - 本地残留 `dist/` 会让 typecheck/build 显示假绿——验收以 CI（干净树）为准。
 - 测试绿 ≠ 渲染活：WebGL 初始化失败、静态资产 content-type 错这类问题只有真浏览器走查能发现，见 TOP RULES 的取证要求。
+- MakeHuman 的 `height_tall` / `height_short` 是全身身高 morph，不是部位高矮（躯干顶点平均平移 0.55 m）；部位高矮用运行时 `gen_body_height_*`，见设计文档 v3.0。
