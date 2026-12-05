@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react'
-import { newSession, type GameSession, type Part } from './types'
+import { newSession, type GameSession, type GlazeLayers, type Part } from './types'
 import { defaultSplit } from '../sim/split'
 import { clampShapeValue, defaultShapeState } from '../sim/shape'
 import { setPose as setSessionPose, type PoseName } from '../sim/pose'
 import { markDried as markSessionDried } from '../sim/dry'
 import { undressAll, wearPiece, type OutfitSlotKey } from '../sim/outfit'
+import { isEmpty } from '../sim/glaze'
 import { loadSession, writeSession } from '../persist/storage'
 
 interface Snap {
@@ -137,6 +138,31 @@ export const store = {
     if (next === s.session) return
     snap = { ...s, session: next }
     emit()
+  },
+  /**
+   * ⑥ 上釉：整组釉层落盘（身体一张图 + 每个衣服分件各一张）。
+   * 一笔一次，不在 pointermove 里写；擦成空白的图直接从 map 里删掉，不占存档。
+   */
+  setGlaze(layers: GlazeLayers): void {
+    const s = boot()
+    const kept: GlazeLayers = {}
+    for (const [key, layer] of Object.entries(layers)) {
+      if (!isEmpty(layer)) kept[key] = layer
+    }
+    if (Object.keys(kept).length === 0) {
+      if (s.session.s6_glaze === undefined) return
+      const { s6_glaze: _drop, ...rest } = s.session
+      commit(rest)
+      return
+    }
+    commit({ ...s.session, s6_glaze: kept })
+  },
+  /** 把釉层清掉（全部擦除 / 重来时用），字段移除。 */
+  clearGlaze(): void {
+    const s = boot()
+    if (s.session.s6_glaze === undefined) return
+    const { s6_glaze: _drop, ...rest } = s.session
+    commit(rest)
   },
   /** 落盘当前内存态（页面隐藏时调用） */
   flush(): boolean {

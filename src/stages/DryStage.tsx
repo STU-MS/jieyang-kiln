@@ -18,7 +18,7 @@ type Phase = 'idle' | 'drying' | 'done'
  * 不能从捏阶段直接跳进来。数据真相是会话里的 `s5_dried` 单向门；过场只是材质插值。
  * 过场进行中不写 localStorage：点击时只改内存，结束 / 页面隐藏时再落盘。
  */
-export function DryStage({ onBack }: { onBack: () => void }) {
+export function DryStage({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const { session, canSave, discarded } = useSession()
   const [phase, setPhase] = useState<Phase>(() => (isDried(session) ? 'done' : 'idle'))
   const [ready, setReady] = useState(false)
@@ -130,6 +130,17 @@ export function DryStage({ onBack }: { onBack: () => void }) {
         <div className="stage-actions">
           <button type="button" className="ghost" onClick={onBack}>
             {t('dry.back')}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              store.flush()
+              onNext()
+            }}
+            disabled={phase !== 'done'}
+          >
+            {t('dry.next')}
           </button>
         </div>
       </div>

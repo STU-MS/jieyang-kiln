@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { StudioScene } from './render/StudioScene'
 import { CombineStage } from './stages/CombineStage'
 import { DryStage } from './stages/DryStage'
+import { GlazeStage } from './stages/GlazeStage'
 import { OutfitStage } from './stages/OutfitStage'
 import { PoseStage } from './stages/PoseStage'
 import { ShapeStage } from './stages/ShapeStage'
@@ -11,9 +12,9 @@ import { store } from './game/session'
 /**
  * 七段链路（设计文档 §2）：拆泥 → 捏 → 合体 → 姿势 → 衣服 → 阴干 → 上釉 → 烧制。
  * 顺序不可跳、不可倒：衣服排在姿势之后，因为衣面是 skinned 到骨骼的，骨骼没摆好就穿不上。
- * 当前实现到 ⑤ 阴干，⑥⑦ 另开 PR 接在后面。
+ * 当前实现到 ⑥ 上釉，⑤ 阴干由 PR #34 接在衣服与上釉之间（已合入，此链已插上），⑦ 烧制另开 issue。
  */
-type Stage = 'split' | 'shape' | 'combine' | 'pose' | 'outfit' | 'dry'
+type Stage = 'split' | 'shape' | 'combine' | 'pose' | 'outfit' | 'dry' | 'glaze'
 
 export default function App() {
   // 阶段闸门：拆泥动画播完才切到捏；已确认的存档直接进捏
@@ -75,8 +76,16 @@ export default function App() {
             setStage('dry')
           }}
         />
+      ) : stage === 'dry' ? (
+        <DryStage
+          onBack={() => setStage('outfit')}
+          onNext={() => {
+            store.flush()
+            setStage('glaze')
+          }}
+        />
       ) : (
-        <DryStage onBack={() => setStage('outfit')} />
+        <GlazeStage onBack={() => setStage('dry')} />
       )}
     </StudioScene>
   )

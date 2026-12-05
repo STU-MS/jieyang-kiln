@@ -42,6 +42,8 @@ export interface OutfitRig {
    * 保持「衣服比泥胎深一号」的相对色，按身体同一色比缩放，不直接刷成干坯色。
    */
   setDrying(t: number): void
+  /** 当前穿着、且已经加载好的分件：上釉时往它们身上挂釉面层（#31）。带槽位，头发要排除。 */
+  wornMeshes(): Array<{ slot: OutfitSlotKey; mesh: THREE.SkinnedMesh }>
   dispose(): void
 }
 
@@ -301,8 +303,13 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     const hairMask = def.slot === 'hair' ? alphaMaskOf(gltf.scene) : null
     if (hairMask) {
       mesh.material = hairMaterial(hairMask)
+    } else if (def.slot === 'hair') {
+      // 拿不到遮罩也不能退回共用的衣服材质：#31 上釉会往那份材质里注入釉层，
+      // 发壳的 UV 不在这张图集上，一旦共用就会把袖口/手臂的釉色刷到头发上
+      mesh.material = clayMaterial.clone()
     } else {
-      mesh.material = clayMaterial
+      // 每个分件一份材质：上釉要按件注入各自的釉层贴图（#31），共用一份就只能刷同一张图
+      mesh.material = clayMaterial.clone()
     }
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -418,11 +425,21 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     syncWeights() {
       for (const piece of pieces.values()) syncOne(piece)
     },
+    wornMeshes() {
+      const wanted = new Set(visiblePieces(current).map((p) => p.key))
+      const out: Array<{ slot: OutfitSlotKey; mesh: THREE.SkinnedMesh }> = []
+      for (const piece of pieces.values()) {
+        if (wanted.has(piece.key)) out.push({ slot: piece.slot, mesh: piece.mesh })
+      }
+      return out
+    },
     dispose() {
       disposed = true
       for (const piece of pieces.values()) {
         piece.mesh.removeFromParent()
         piece.mesh.geometry.dispose()
+        // 每个分件一份材质克隆（上釉按件注入），要逐份收
+        ;(piece.mesh.material as THREE.Material).dispose()
       }
       pieces.clear()
       failed.clear()

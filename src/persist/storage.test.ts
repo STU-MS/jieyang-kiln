@@ -292,7 +292,7 @@ describe('存档：釉层', () => {
     const layer = createLayer(16, 16)
     paintDab(layer, { x: 8.5, y: 8.5, radius: 3, glazeId: 1 })
     paintDab(layer, { x: 8.5, y: 8.5, radius: 1, glazeId: 2 })
-    return { ...newSession('run-glaze', defaultSplit()), s6_glaze: layer }
+    return { ...newSession('run-glaze', defaultSplit()), s6_glaze: { body: layer } }
   }
 
   it('带釉层写读往返：釉种、厚度、尺寸逐字节相同', () => {
@@ -301,9 +301,10 @@ describe('存档：釉层', () => {
     expect(writeSession(s, store)).toBe(true)
     const back = loadSession(store)
     expect(back.session).not.toBeNull()
-    expect(back.session?.s6_glaze?.width).toBe(16)
-    expect(Array.from(back.session!.s6_glaze!.glazeIds)).toEqual(Array.from(s.s6_glaze.glazeIds))
-    expect(Array.from(back.session!.s6_glaze!.thickness)).toEqual(Array.from(s.s6_glaze.thickness))
+    const layer = back.session!.s6_glaze!.body
+    expect(layer.width).toBe(16)
+    expect(Array.from(layer.glazeIds)).toEqual(Array.from(s.s6_glaze.body.glazeIds))
+    expect(Array.from(layer.thickness)).toEqual(Array.from(s.s6_glaze.body.thickness))
     expect(back.discarded).toBe(false)
   })
 
@@ -313,7 +314,7 @@ describe('存档：釉层', () => {
     const base = newSession('run-big', defaultSplit())
     writeSession(base, store)
     const withoutGlaze = store.dump[KEY].length
-    writeSession({ ...base, s6_glaze: createLayer(512, 512) }, store)
+    writeSession({ ...base, s6_glaze: { body: createLayer(512, 512) } }, store)
     expect(store.dump[KEY].length - withoutGlaze).toBeLessThan(400)
   })
 

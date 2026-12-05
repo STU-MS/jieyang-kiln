@@ -52,9 +52,12 @@ export function writeSession(session: GameSession, store?: StorageLike): boolean
   const s = store ?? browserStorage()
   if (!s) return false
   try {
-    // 釉层在存储边界换成游程编码，内存态仍是 Uint8Array（见 glazeCodec.ts）
+    // 釉层在存储边界换成游程编码，内存态仍是 Uint8Array（见 glazeCodec.ts）。
+    // 每个可刷目标一张图（身体 / 各衣服分件），所以这里编码的是一个 map。
     const { s6_glaze, ...rest } = session
-    const payload = s6_glaze ? { ...rest, s6_glaze: encodeGlaze(s6_glaze) } : rest
+    const encoded: Record<string, ReturnType<typeof encodeGlaze>> = {}
+    for (const [key, layer] of Object.entries(s6_glaze ?? {})) encoded[key] = encodeGlaze(layer)
+    const payload = Object.keys(encoded).length ? { ...rest, s6_glaze: encoded } : rest
     s.setItem(KEY, JSON.stringify(payload))
     return true
   } catch {
@@ -96,10 +99,21 @@ function sanitize(raw: unknown): GameSession | null {
   // ⑤ 阴干同理：非布尔值不认，只丢标记。
   if (typeof d.s5_dried === 'boolean') session.s5_dried = d.s5_dried
   // 釉层缺失（拆泥阶段的存档）或解不出来：退回「还没上釉」，不把整局判成坏档——
-  // 前面拆泥捏塑的进度比一层可重涂的釉值钱。
-  const glaze = decodeGlaze(d.s6_glaze)
+  // 前面拆泥捏塑的进度比一层可重涂的釉值钱。旧版单层格式解不出，直接忽略。
+  const glaze = decodeGlazeMap(d.s6_glaze)
   if (glaze) session.s6_glaze = glaze
   return session
+}
+
+/** 读一组釉层：每个键一张图，任何一张坏掉只丢那一张。 */
+function decodeGlazeMap(raw: unknown): GameSession['s6_glaze'] | null {
+  if (!raw || typeof raw !== 'object') return null
+  const out: Record<string, NonNullable<ReturnType<typeof decodeGlaze>>> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const layer = decodeGlaze(value)
+    if (layer) out[key] = layer
+  }
+  return Object.keys(out).length ? out : null
 }
 
 function asRecord(raw: unknown): Record<string, unknown> {

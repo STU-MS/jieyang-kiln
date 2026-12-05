@@ -261,8 +261,9 @@ describe('衣服资产：泥胎契约（PR #25 评审）', () => {
   it('运行时：衣服挂泥胎材质，头发挂「泥胎色 + alpha 镂空」', () => {
     const src = readFileSync(resolve(repoRoot(), 'src/render/outfitRig.ts'), 'utf8')
     expect(src).toContain('createClayMaterial()')
-    // 行首严格匹配：把这一行注释掉不算「挂了泥胎材质」（红灯用）
-    expect(src).toMatch(/^\s*mesh\.material = clayMaterial\s*$/m)
+    // 行首严格匹配：把这一行注释掉不算「挂了泥胎材质」（红灯用）。
+    // 允许 .clone()：每个分件一份材质，上釉才能按件注入各自的釉层贴图（#31）。
+    expect(src).toMatch(/^\s*mesh\.material = clayMaterial(\.clone\(\))?\s*$/m)
     // 头发的 alpha 遮罩：抹掉这行，发壳会变回盖住脸的面罩
     expect(src).toMatch(/^\s*mat\.alphaMap = mask\s*$/m)
   })

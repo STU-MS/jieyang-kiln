@@ -27,6 +27,13 @@ export interface GlazeLayer {
   thickness: Uint8Array
 }
 
+/**
+ * 釉层集合：每个可刷目标一张图（'body' = 身体四块共用的全身图集；'top' / 'bottom' /
+ * 'outerwear' = 对应的衣服分件）。衣服与身体的 UV 图集不是同一张，合成一张会串色，
+ * 所以按目标分开存；空目标不写，存档只多几条游程。
+ */
+export type GlazeLayers = Record<string, GlazeLayer>
+
 export interface GameSession {
   schemaVersion: 2
   id: string
@@ -42,7 +49,7 @@ export interface GameSession {
   /** ⑤ 阴干。undefined / false = 还没阴干；true 是单向门，不可逆。 */
   s5_dried?: boolean
   /** ⑥ 上釉。undefined = 还没上釉（拆泥阶段的存档就是这种，读档不算坏档）。 */
-  s6_glaze?: GlazeLayer
+  s6_glaze?: GlazeLayers
 }
 
 export const SCHEMA_VERSION = 2 as const
