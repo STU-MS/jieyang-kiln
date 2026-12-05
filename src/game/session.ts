@@ -3,6 +3,7 @@ import { newSession, type GameSession, type Part } from './types'
 import { defaultSplit } from '../sim/split'
 import { clampShapeValue, defaultShapeState } from '../sim/shape'
 import { setPose as setSessionPose, type PoseName } from '../sim/pose'
+import { markDried as markSessionDried } from '../sim/dry'
 import { undressAll, wearPiece, type OutfitSlotKey } from '../sim/outfit'
 import { loadSession, writeSession } from '../persist/storage'
 
@@ -125,6 +126,17 @@ export const store = {
     const s = boot()
     if (!s.session.s4_outfit) return
     commit({ ...s.session, s4_outfit: undefined })
+  },
+  /**
+   * ⑤ 阴干：只改内存，不立刻落盘——过场进行中不写 localStorage，
+   * 终态由阶段结束或页面隐藏时 flush（设计文档 §2.5）。单向门，重复调用幂等。
+   */
+  markDried(): void {
+    const s = boot()
+    const next = markSessionDried(s.session)
+    if (next === s.session) return
+    snap = { ...s, session: next }
+    emit()
   },
   /** 落盘当前内存态（页面隐藏时调用） */
   flush(): boolean {
