@@ -4,6 +4,8 @@ import {
   GLAZES,
   MAX_LAYERS,
   createLayer,
+  eraseDab,
+  eraseStroke,
   glazeAt,
   glazeById,
   isEmpty,
@@ -112,6 +114,65 @@ describe('上釉：拖动补间', () => {
       paintStroke(layer, { x: 4.5, y: 8.5, radius: 2, glazeId: ASH }, { x: 12.5, y: 8.5, radius: 2, glazeId: ASH })
     }
     expect(thicknessAt(layer, 8, 8)).toBe(MAX_LAYERS)
+  })
+})
+
+describe('上釉：一笔 = 一层', () => {
+  it('一笔拖过一段：笔迹内厚度是 1，补间落点不叠层', () => {
+    const layer = createLayer(64, 16)
+    paintStroke(layer, { x: 4.5, y: 8.5, radius: 3, glazeId: ASH }, { x: 60.5, y: 8.5, radius: 3, glazeId: ASH })
+    expect(thicknessAt(layer, 32, 8)).toBe(1)
+    expect(thicknessAt(layer, 8, 8)).toBe(1)
+    expect(thicknessAt(layer, 56, 8)).toBe(1)
+  })
+
+  it('第二笔才变两层，第四笔封顶三层', () => {
+    const layer = createLayer(32, 16)
+    const line = () =>
+      paintStroke(layer, { x: 4.5, y: 8.5, radius: 2, glazeId: ASH }, { x: 28.5, y: 8.5, radius: 2, glazeId: ASH })
+    line()
+    expect(thicknessAt(layer, 16, 8)).toBe(1)
+    line()
+    expect(thicknessAt(layer, 16, 8)).toBe(2)
+    line()
+    line()
+    expect(thicknessAt(layer, 16, 8)).toBe(MAX_LAYERS)
+  })
+
+  it('同一笔里来回经过同一处也不叠层（分段拖动共用一笔的标记）', () => {
+    const layer = createLayer(32, 16)
+    const pen = new Set<number>()
+    paintStroke(layer, { x: 4.5, y: 8.5, radius: 3, glazeId: ASH }, { x: 24.5, y: 8.5, radius: 3, glazeId: ASH }, pen)
+    paintStroke(layer, { x: 24.5, y: 8.5, radius: 3, glazeId: ASH }, { x: 12.5, y: 8.5, radius: 3, glazeId: ASH }, pen)
+    expect(thicknessAt(layer, 16, 8)).toBe(1)
+  })
+})
+
+describe('上釉：擦除', () => {
+  it('涂完再擦：釉种和厚度都回到露胎', () => {
+    const layer = createLayer(16, 16)
+    paintDab(layer, { x: 8.5, y: 8.5, radius: 4, glazeId: ASH })
+    expect(isEmpty(layer)).toBe(false)
+    eraseDab(layer, { x: 8.5, y: 8.5, radius: 4 })
+    expect(glazeAt(layer, 8, 8)).toBe(BARE_ID)
+    expect(thicknessAt(layer, 8, 8)).toBe(0)
+    expect(isEmpty(layer)).toBe(true)
+  })
+
+  it('只擦笔刷圈内：圈子外的釉留着', () => {
+    const layer = createLayer(16, 16)
+    paintDab(layer, { x: 8.5, y: 8.5, radius: 6, glazeId: ASH })
+    eraseDab(layer, { x: 8.5, y: 8.5, radius: 2 })
+    expect(glazeAt(layer, 8, 8)).toBe(BARE_ID)
+    expect(glazeAt(layer, 13, 8)).toBe(ASH)
+  })
+
+  it('擦除的拖动版本沿笔迹生效', () => {
+    const layer = createLayer(32, 16)
+    paintDab(layer, { x: 16.5, y: 8.5, radius: 8, glazeId: ASH })
+    eraseStroke(layer, { x: 8.5, y: 8.5, radius: 2 }, { x: 24.5, y: 8.5, radius: 2 })
+    expect(glazeAt(layer, 16, 8)).toBe(BARE_ID)
+    expect(glazeAt(layer, 8, 8)).toBe(BARE_ID)
   })
 })
 
