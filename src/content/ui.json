@@ -95,5 +95,17 @@
   "outfit.piece.shorts": "短裤",
   "outfit.piece.skirt": "半身裙",
   "outfit.piece.jacket": "夹克",
-  "outfit.piece.trenchcoat": "长风衣",  "split.merging": "泥在合……"
+  "outfit.piece.trenchcoat": "长风衣",
+  "split.merging": "泥在合……",
+  "outfit.next": "下一步：阴干",
+  "dry.title": "阴干",
+  "dry.hint": "整身（含衣服）从湿泥色过场到干坯色。干透后不能退回湿泥。",
+  "dry.hint.done": "已经干透。干坯不会再变回湿泥。",
+  "dry.ready": "整身还湿着，点下面开始阴干。",
+  "dry.drying": "在阴干……",
+  "dry.action": "阴干",
+  "dry.done": "已阴干",
+  "dry.done.hint": "干坯已经定型，可以继续下一步。",
+  "dry.back": "上一步：衣服",
+  "dry.failed": "人物网格加载失败，刷新重试"
 }

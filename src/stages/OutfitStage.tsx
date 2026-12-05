@@ -23,7 +23,7 @@ import { PARTS } from '../sim/split'
  * 颜色统一走 createClayMaterial()——泥胎色，釉色由 #31 上釉阶段决定。
  * 选择即落盘。
  */
-export function OutfitStage({ onBack }: { onBack: () => void }) {
+export function OutfitStage({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const { session, canSave, discarded } = useSession()
   const [active, setActive] = useState<OutfitSlotKey>('top')
   const [ready, setReady] = useState(false)
@@ -119,6 +119,9 @@ export function OutfitStage({ onBack }: { onBack: () => void }) {
         <div className="stage-actions">
           <button type="button" className="ghost" onClick={onBack}>
             {t('outfit.back')}
+          </button>
+          <button type="button" onClick={onNext} disabled={!ready || failed}>
+            {t('outfit.next')}
           </button>
         </div>
       </div>

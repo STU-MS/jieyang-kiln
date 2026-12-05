@@ -76,7 +76,8 @@ canvas {
 .split-panel,
 .combine-panel,
 .pose-panel,
-.outfit-panel {
+.outfit-panel,
+.dry-panel {
   width: min(640px, 100%);
   margin: 0 auto;
   display: flex;
@@ -92,7 +93,8 @@ canvas {
 
 /* 合体 / 姿势阶段的状态行（同阴干的 dry-status 一套样式，见各阶段面板） */
 .combine-status,
-.pose-status {
+.pose-status,
+.dry-status {
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
@@ -314,7 +316,8 @@ button:disabled {
   .stage-head .hint { font-size: 12px; }
   .split-panel,
   .combine-panel,
-  .pose-panel { padding: 12px; border-radius: 14px; }
+  .pose-panel,
+  .dry-panel { padding: 12px; border-radius: 14px; }
   .split-track { height: 56px; }
   .split-seg { font-size: 12px; }
 }
