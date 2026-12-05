@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SHAPE_CENTER, SHAPE_PARTS, poseUnlocked, shapeSliders } from '../sim/shape'
+import { createLayer, paintDab } from '../sim/glaze'
 
 /**
  * 会话 store 的行为测试。localStorage 用内存替身（外部边界才用替身，testing.md）。
@@ -239,6 +240,50 @@ describe('会话：③ 姿势（s3_pose）', () => {
     const { store } = await freshModule()
     expect(() => store.setPose('kneel')).not.toThrow()
     expect(store.get().session.s3_pose).toEqual({ preset: 'kneel' })
+    expect(store.get().canSave).toBe(false)
+  })
+})
+
+describe('会话：⑥ 上釉', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function painted() {
+    const layer = createLayer(8, 8)
+    paintDab(layer, { x: 4.5, y: 4.5, radius: 2, glazeId: 1 })
+    return layer
+  }
+
+  it('一笔涂完就落盘，重载后釉种与厚度逐字节相同', async () => {
+    const map = installStorage()
+    const a = await freshModule()
+    const layer = painted()
+    a.store.setGlaze({ body: painted() })
+    expect(map.has('jieyang.taosu.save')).toBe(true)
+
+    const b = await freshModule()
+    const back = b.store.get().session.s6_glaze
+    expect(back).toBeDefined()
+    expect(Array.from(back!.body.glazeIds)).toEqual(Array.from(layer.glazeIds))
+    expect(Array.from(back!.body.thickness)).toEqual(Array.from(layer.thickness))
+    expect(back!.body.width).toBe(8)
+  })
+
+  it('擦成空白：釉层字段移除，存档里不留一块空贴图', async () => {
+    installStorage()
+    const { store } = await freshModule()
+    store.setGlaze({ body: painted() })
+    expect(store.get().session.s6_glaze).toBeDefined()
+    store.setGlaze({ body: createLayer(8, 8) })
+    expect(store.get().session.s6_glaze).toBeUndefined()
+  })
+
+  it('写档失败时上釉仍推进内存态，不抛错', async () => {
+    installStorage({ failWrite: true })
+    const { store } = await freshModule()
+    expect(() => store.setGlaze({ body: painted() })).not.toThrow()
+    expect(store.get().session.s6_glaze).toBeDefined()
     expect(store.get().canSave).toBe(false)
   })
 })

@@ -23,6 +23,10 @@ export interface Studio {
   focusOn(center: THREE.Vector3, radius: number, pitch?: number, duration?: number): void
   /** 回到拆泥 / 总览机位 */
   releaseFocus(duration?: number): void
+  /** 拖动转视角（右键拖动 / 空白处拖动）；会停掉正在跑的镜头补间 */
+  orbitBy(dx: number, dy: number): void
+  /** 滚轮缩放：factor > 1 拉远 */
+  dollyBy(factor: number): void
   /** 是否已聚焦（拖动才旋转） */
   readonly focused: boolean
   /** 每帧推进镜头动画；由 StudioScene 的渲染循环调用 */
@@ -95,6 +99,19 @@ export async function createStudio(): Promise<Studio> {
   const room = await loadRoom()
   scene.add(room)
 
+  /** 进入自由视角：把当前机位翻译成球坐标，之后 orbitBy / dollyBy 围绕它转。 */
+  function ensureOrbit() {
+    if (orbit) return orbit
+    const distance = Math.max(camera.position.distanceTo(look), 0.2)
+    const dir = camera.position.clone().sub(look).normalize()
+    const pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1))
+    const yaw = Math.atan2(dir.x, dir.z)
+    orbit = { target: look.clone(), yaw, pitch, distance }
+    focused = true
+    anim = null
+    return orbit
+  }
+
   const studio: Studio = {
     scene,
     camera,
@@ -131,6 +148,18 @@ export async function createStudio(): Promise<Studio> {
         t: 0,
         duration,
       }
+    },
+    orbitBy(dx, dy) {
+      const o = ensureOrbit()
+      o.yaw -= dx * 0.005
+      // 俯角上下限：太低钻到桌面下，太高变成俯视地图
+      o.pitch = THREE.MathUtils.clamp(o.pitch + dy * 0.004, 0.12, 1.35)
+      anim = null
+    },
+    dollyBy(factor) {
+      const o = ensureOrbit()
+      o.distance = THREE.MathUtils.clamp(o.distance * factor, 0.22, 3.2)
+      anim = null
     },
     updateCamera(dt) {
       if (!anim) {
