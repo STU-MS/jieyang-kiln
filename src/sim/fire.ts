@@ -1,16 +1,13 @@
 import data from '../data/glaze.json'
 import type { GlazeLayer } from '../game/types'
+import { parseHex, shadeRgb, type Rgb } from './color'
 import { BARE_ID, BARE_FIRED, GLAZES, GLAZE_CANVAS, MAX_LAYERS } from './glaze'
 
 /**
  * 烧制算法（设计文档 §2.7）：读 S6 的釉层贴图，逐像素查表出成品色。
  * 纯函数：同一个釉层烧多少次都是同一张成品图，所以成品贴图不用落盘（s7 可随时重算）。
  */
-export interface Rgb {
-  r: number
-  g: number
-  b: number
-}
+export type { Rgb }
 
 export interface FiredTexture {
   width: number
@@ -21,13 +18,6 @@ export interface FiredTexture {
 
 /** 厚度对明度的系数：1 层最亮，越厚越深（数据表 thicknessShade）。 */
 const SHADE: readonly number[] = data.thicknessShade
-
-function parseHex(hex: string): Rgb {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex)
-  if (!m) throw new Error(`色值不是 #rrggbb：${hex}`)
-  const n = Number.parseInt(m[1], 16)
-  return { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff }
-}
 
 const FIRED = new Map<number, Rgb>(GLAZES.map((g) => [g.id, parseHex(g.fired)]))
 const BARE_RGB = parseHex(BARE_FIRED)
@@ -43,11 +33,7 @@ export function firedColorOf(glazeId: number, thickness: number): Rgb {
   if (!fired) return { ...BARE_RGB }
   const layers = Math.min(Math.max(Math.round(thickness), 1), MAX_LAYERS)
   const f = SHADE[layers - 1] ?? 1
-  return {
-    r: Math.round(fired.r * f),
-    g: Math.round(fired.g * f),
-    b: Math.round(fired.b * f),
-  }
+  return shadeRgb(fired, f)
 }
 
 /** 把整块釉层烧成成品贴图。layer 为空 = 这一局还没上釉，整块烧成陶泥色。 */

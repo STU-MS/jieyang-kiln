@@ -50,49 +50,118 @@ export interface Dab {
   glazeId: number
 }
 
+/** 笔刷中心与半径（不带釉种）：擦除与涂抹共用同一套落点几何。 */
+export type Brush = Omit<Dab, 'glazeId'>
+
+interface Span {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+  single: boolean
+  r2: number
+}
+
+function spanOf(layer: GlazeLayer, brush: Brush): Span {
+  const r = Math.max(0, brush.radius)
+  return {
+    minX: Math.max(0, Math.floor(brush.x - r)),
+    maxX: Math.min(layer.width - 1, Math.floor(brush.x + r)),
+    minY: Math.max(0, Math.floor(brush.y - r)),
+    maxY: Math.min(layer.height - 1, Math.floor(brush.y + r)),
+    single: r < 0.5,
+    r2: r * r,
+  }
+}
+
 /**
- * 一次落笔：圆形笔刷，落在圈内的像素各加一层。
- * - 原来没釉 → 记这个釉、厚度 1
- * - 原来同一种釉 → 厚度 +1，封顶 MAX_LAYERS
- * - 原来是别的釉 → 上层覆盖下层（MVP 不做混色），釉种换新、厚度从 1 算起
- * 越界部分裁掉，不抛错（笔刷甩到贴图外是正常操作）。
+ * 遍历笔刷覆盖的像素。`seen` 是「这一笔已经碰过的像素」：同一笔里重复落笔只算一次，
+ * 这样一笔拖动等于一层，而不是补间落几个点就叠几层（上一版把厚度直接刷满就是这个坑）。
  */
-export function paintDab(layer: GlazeLayer, dab: Dab): void {
-  if (!glazeById(dab.glazeId)) throw new Error(`未注册的釉：${dab.glazeId}`)
-  const id = dab.glazeId
-  const r = Math.max(0, dab.radius)
-  const single = r < 0.5
-  const minX = Math.max(0, Math.floor(dab.x - r))
-  const maxX = Math.min(layer.width - 1, Math.floor(dab.x + r))
-  const minY = Math.max(0, Math.floor(dab.y - r))
-  const maxY = Math.min(layer.height - 1, Math.floor(dab.y + r))
-  const r2 = r * r
-  for (let py = minY; py <= maxY; py++) {
-    for (let px = minX; px <= maxX; px++) {
-      if (!single) {
-        const dx = px + 0.5 - dab.x
-        const dy = py + 0.5 - dab.y
-        if (dx * dx + dy * dy > r2) continue
+function forEachPixel(layer: GlazeLayer, brush: Brush, seen: Set<number> | undefined, fn: (i: number) => void): void {
+  const s = spanOf(layer, brush)
+  for (let py = s.minY; py <= s.maxY; py++) {
+    for (let px = s.minX; px <= s.maxX; px++) {
+      if (!s.single) {
+        const dx = px + 0.5 - brush.x
+        const dy = py + 0.5 - brush.y
+        if (dx * dx + dy * dy > s.r2) continue
       }
       const i = py * layer.width + px
-      const cur = layer.glazeIds[i]
-      if (cur === id) {
-        // 同一地方涂多遍 = 更厚
-        layer.thickness[i] = Math.min(layer.thickness[i] + 1, MAX_LAYERS)
-      } else {
-        // 没釉，或是另一种釉被盖住：都从一层算起
-        layer.glazeIds[i] = id
-        layer.thickness[i] = 1
+      if (seen) {
+        if (seen.has(i)) continue
+        seen.add(i)
       }
+      fn(i)
     }
   }
 }
 
 /**
+ * 一次落笔：圆形笔刷，落在圈内的像素各记一层。单独调用一次算「涂一遍」；
+ * 一笔拖动请走 paintStroke（它负责在笔迹内部去重）。
+ * - 原来没釉 → 记这个釉、厚度 1
+ * - 原来同一种釉 → 厚度 +1，封顶 MAX_LAYERS
+ * - 原来是别的釉 → 上层覆盖下层（MVP 不做混色），釉种换新、厚度从 1 算起
+ * 越界部分裁掉，不抛错（笔刷甩到贴图外是正常操作）。
+ */
+export function paintDab(layer: GlazeLayer, dab: Dab, seen?: Set<number>): void {
+  if (!glazeById(dab.glazeId)) throw new Error(`未注册的釉：${dab.glazeId}`)
+  const id = dab.glazeId
+  forEachPixel(layer, dab, seen, (i) => {
+    const cur = layer.glazeIds[i]
+    if (cur === id) {
+      // 同一地方涂多遍 = 更厚
+      layer.thickness[i] = Math.min(layer.thickness[i] + 1, MAX_LAYERS)
+    } else {
+      // 没釉，或是另一种釉被盖住：都从一层算起
+      layer.glazeIds[i] = id
+      layer.thickness[i] = 1
+    }
+  })
+}
+
+/**
  * 一笔拖动：在 from → to 之间按笔刷半径的一半补间落笔，避免快速拖动画出断续的点。
  * 两端的半径、釉种以各自 dab 为准（笔刷大小中途变了也不会跳）。
+ * 同一笔覆盖到的像素只记一层——「涂几遍」由玩家抬手再涂决定，不由补间次数决定。
  */
-export function paintStroke(layer: GlazeLayer, from: Dab, to: Dab): void {
+export function paintStroke(layer: GlazeLayer, from: Dab, to: Dab, seen?: Set<number>): void {
+  const id = to.glazeId
+  strokePixels(layer, from, to, seen, (i) => {
+    if (layer.glazeIds[i] === id) layer.thickness[i] = Math.min(layer.thickness[i] + 1, MAX_LAYERS)
+    else {
+      layer.glazeIds[i] = id
+      layer.thickness[i] = 1
+    }
+  })
+}
+
+/** 擦掉一笔：釉种与厚度都回 0（露胎）。同样一笔只算一次。 */
+export function eraseDab(layer: GlazeLayer, brush: Brush, seen?: Set<number>): void {
+  forEachPixel(layer, brush, seen, (i) => {
+    layer.glazeIds[i] = BARE_ID
+    layer.thickness[i] = 0
+  })
+}
+
+/** 擦除的拖动版本。 */
+export function eraseStroke(layer: GlazeLayer, from: Brush, to: Brush, seen?: Set<number>): void {
+  strokePixels(layer, from, to, seen, (i) => {
+    layer.glazeIds[i] = BARE_ID
+    layer.thickness[i] = 0
+  })
+}
+
+/** 补间：把一笔拆成一串落点，每个像素只交给 fn 一次。 */
+function strokePixels(
+  layer: GlazeLayer,
+  from: Brush,
+  to: Brush,
+  seen: Set<number> | undefined,
+  fn: (i: number) => void,
+): void {
+  const mask = seen ?? new Set<number>()
   const dx = to.x - from.x
   const dy = to.y - from.y
   const dist = Math.hypot(dx, dy)
@@ -100,12 +169,8 @@ export function paintStroke(layer: GlazeLayer, from: Dab, to: Dab): void {
   const n = Math.max(1, Math.ceil(dist / step))
   for (let k = 1; k <= n; k++) {
     const u = k / n
-    paintDab(layer, {
-      x: from.x + dx * u,
-      y: from.y + dy * u,
-      radius: from.radius + (to.radius - from.radius) * u,
-      glazeId: to.glazeId,
-    })
+    const radius = from.radius + (to.radius - from.radius) * u
+    forEachPixel(layer, { x: from.x + dx * u, y: from.y + dy * u, radius }, mask, fn)
   }
 }
 
