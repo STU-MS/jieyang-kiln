@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createLayer, paintDab, MAX_LAYERS } from './glaze'
+import { createLayer, paintDab, GLAZE_CANVAS, MAX_LAYERS } from './glaze'
 import { fire, firedColorOf, swatches, type FiredTexture } from './fire'
 
 const ASH = 1
@@ -28,11 +28,11 @@ function layerWith(dab: { x: number; y: number; radius: number; glazeId: number 
 describe('烧制：没上釉就整块烧成陶泥色', () => {
   it('没有釉层（拆泥阶段直接烧）→ 每像素都是陶泥熏褐', () => {
     const tex = fire(undefined)
-    expect(tex.width).toBe(512)
-    expect(tex.height).toBe(512)
-    expect(tex.rgba.length).toBe(512 * 512 * 4)
+    expect(tex.width).toBe(GLAZE_CANVAS)
+    expect(tex.height).toBe(GLAZE_CANVAS)
+    expect(tex.rgba.length).toBe(GLAZE_CANVAS * GLAZE_CANVAS * 4)
     expect(px(tex, 0, 0)).toEqual([...BARE, 255])
-    expect(px(tex, 511, 511)).toEqual([...BARE, 255])
+    expect(px(tex, GLAZE_CANVAS - 1, GLAZE_CANVAS - 1)).toEqual([...BARE, 255])
   })
 
   it('空白釉层和没有釉层烧出来一样', () => {
