@@ -1,7 +1,8 @@
 {
-  "version": 1,
+  "version": 3,
   "transitionMs": 2000,
-  "wet": { "color": "#7A5232", "roughness": 0.35 },
-  "dry": { "color": "#B08A5C", "roughness": 0.85 },
-  "source": "色值与粗糙度为推断：设计文档只给「湿泥深、略有反光 → 干坯浅、无反光」，M1 落 clay.albedo 后按实测校准"
+  "wet": { "color": "#F0E4D6", "roughness": 0.78 },
+  "dry": { "color": "#FFF6E8", "roughness": 0.95 },
+  "dryGain": 1.8,
+  "source": "湿泥端按 clay.json 的 tint / roughness 校准；干坯端颜色为推断值。dryGain 是渲染端明度增益：干坯材质颜色乘 1.8，让「湿泥 → 干坯」在真机上肉眼可辨（走查反馈原 +8%~15% 太弱）"
 }

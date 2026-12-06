@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { t } from '../content/text'
 import { store, useSession } from '../game/session'
-import { createOutfitRig, type OutfitRig } from '../render/outfitRig'
+import { acquireOutfitRig } from '../render/outfitStore'
+import type { OutfitRig } from '../render/outfitRig'
 import { acquirePartRig } from '../render/partStore'
 import { useStudio } from '../render/StudioScene'
 import {
@@ -23,7 +24,7 @@ import { PARTS } from '../sim/split'
  * 颜色统一走 createClayMaterial()——泥胎色，釉色由 #31 上釉阶段决定。
  * 选择即落盘。
  */
-export function OutfitStage({ onBack }: { onBack: () => void }) {
+export function OutfitStage({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const { session, canSave, discarded } = useSession()
   const [active, setActive] = useState<OutfitSlotKey>('top')
   const [ready, setReady] = useState(false)
@@ -57,7 +58,7 @@ export function OutfitStage({ onBack }: { onBack: () => void }) {
         parts.showFigure()
         parts.restorePose(poseOf(s))
 
-        const outfit = createOutfitRig({ parts })
+        const outfit = acquireOutfitRig(parts)
         outfitRef.current = outfit
         await outfit.ready
         if (disposed) return
@@ -76,7 +77,7 @@ export function OutfitStage({ onBack }: { onBack: () => void }) {
     return () => {
       disposed = true
       studio.releaseFocus()
-      outfitRef.current?.dispose()
+      // 衣服 rig 是共享缓存：只把部位收起来，不 dispose，阴干阶段继续用同一份
       outfitRef.current = null
       for (const part of PARTS) parts.hidePart(part)
       readyRef.current = false
@@ -119,6 +120,9 @@ export function OutfitStage({ onBack }: { onBack: () => void }) {
         <div className="stage-actions">
           <button type="button" className="ghost" onClick={onBack}>
             {t('outfit.back')}
+          </button>
+          <button type="button" onClick={onNext} disabled={!ready || failed}>
+            {t('outfit.next')}
           </button>
         </div>
       </div>

@@ -4,6 +4,7 @@ import { assetId } from '../assets/manifest'
 import type { Part } from '../game/types'
 import type { PartRig } from './parts'
 import { createClayMaterial } from './clay'
+import { dryColorAt, dryGainAt } from '../sim/dry'
 import {
   OUTFIT_PIECES,
   visiblePieces,
@@ -36,6 +37,11 @@ export interface OutfitRig {
   syncWeights(): void
   /** 与身体同一份泥胎材质（供行为测试与后续上釉阶段取用） */
   readonly clayMaterial: THREE.Material
+  /**
+   * ⑤ 阴干：衣服 / 头发跟着整身一起过场。
+   * 保持「衣服比泥胎深一号」的相对色，按身体同一色比缩放，不直接刷成干坯色。
+   */
+  setDrying(t: number): void
   dispose(): void
 }
 
@@ -368,11 +374,39 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     }),
   ).then(() => undefined)
 
+  /** 材质第一次参与阴干时记下湿泥端的颜色 / 粗糙度，之后每帧从基准重算，不累积漂移。 */
+  let dryingBases: Map<THREE.MeshStandardMaterial, { color: THREE.Color; roughness: number }> | null = null
+  function dryingMaterials(): Map<THREE.MeshStandardMaterial, { color: THREE.Color; roughness: number }> {
+    if (dryingBases) return dryingBases
+    const bases = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; roughness: number }>()
+    for (const piece of pieces.values()) {
+      const mat = piece.mesh.material as THREE.MeshStandardMaterial
+      if (!bases.has(mat)) bases.set(mat, { color: mat.color.clone(), roughness: mat.roughness })
+    }
+    dryingBases = bases
+    return bases
+  }
 
+  function setDrying(t: number): void {
+    const u = Math.min(Math.max(t, 0), 1)
+    const wet = new THREE.Color(dryColorAt(0).color)
+    const now = new THREE.Color(dryColorAt(u).color)
+    const ratio = new THREE.Color(
+      wet.r > 1e-9 ? now.r / wet.r : 1,
+      wet.g > 1e-9 ? now.g / wet.g : 1,
+      wet.b > 1e-9 ? now.b / wet.b : 1,
+    )
+    const gain = dryGainAt(u)
+    for (const [mat, base] of dryingMaterials()) {
+      mat.color.copy(base.color).multiply(ratio).multiplyScalar(gain)
+      mat.roughness = base.roughness + (1 - base.roughness) * u
+    }
+  }
 
   return {
     ready,
     clayMaterial,
+    setDrying,
     show(slots) {
       current = slots
       applyVisibility()

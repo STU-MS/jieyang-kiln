@@ -5,6 +5,7 @@ import shapeData from '../data/shape.json'
 import splitData from '../data/split.json'
 import type { Part, Split } from '../game/types'
 import { exaggerationFactors, figureScale } from '../sim/assemble'
+import { dryColorAt, dryGainAt } from '../sim/dry'
 import { presetBones, TRANSITION_MS, type PoseName } from '../sim/pose'
 import { PARTS } from '../sim/split'
 import { poseOf, poseYaw } from '../sim/shape'
@@ -109,6 +110,8 @@ export interface PartRig {
   showPart(part: Part): void
   /** 滑杆值 → morph 权重（原生 target 与 gen_* 都在这里生效） */
   setWeights(part: Part, weights: Record<string, number>): void
+  /** ⑤ 阴干：把所有部位材质的颜色 / 粗糙度设到过场进度 t（0 = 湿，1 = 干）。 */
+  setDrying(t: number): void
   /** 聚焦时拖动：转部位本身（横向 = 绕竖轴，纵向 = 前后倾一点，别掀到桌下去） */
   spin(part: Part, dx: number, dy: number): void
   /** 点选已出生的部位：射线打在可见的部位网格上就返回它 */
@@ -702,6 +705,17 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
       const ratio = now > 1e-12 ? Math.cbrt(slot.volume / now) : 1
       slot.morphScale = Math.min(Math.max(ratio, 0.6), 1.6)
       slot.holder.scale.setScalar(slot.displayScale * slot.morphScale)
+    },
+    setDrying(t) {
+      const look = dryColorAt(t)
+      const gain = dryGainAt(t)
+      for (const part of PARTS) {
+        const slot = slots[part]
+        if (!slot) continue
+        // 封口面与部位主网格共享同一个材质，改一处两块都跟着变
+        slot.material.color.set(look.color).multiplyScalar(gain)
+        slot.material.roughness = look.roughness
+      }
     },
     enterFigure() {
       const volumes = {} as Record<Part, number>

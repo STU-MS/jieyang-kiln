@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import clayData from '../data/clay.json'
 import { newSession } from '../game/types'
 import { defaultSplit } from './split'
-import { TRANSITION_MS, dryColorAt, isDried, markDried } from './dry'
+import { DRY_GAIN, TRANSITION_MS, dryColorAt, dryGainAt, isDried, markDried } from './dry'
 
 const session = () => newSession('run-1', defaultSplit())
 
@@ -23,10 +24,15 @@ describe('阴干：数据表自洽', () => {
 
 describe('阴干：颜色插值', () => {
   it('t=0 是湿泥色，t=1 是干坯色（端点 = 数据表原值）', () => {
-    expect(dryColorAt(0).color.toUpperCase()).toBe('#7A5232')
-    expect(dryColorAt(1).color.toUpperCase()).toBe('#B08A5C')
-    expect(dryColorAt(0).roughness).toBeCloseTo(0.35)
-    expect(dryColorAt(1).roughness).toBeCloseTo(0.85)
+    expect(dryColorAt(0).color.toUpperCase()).toBe('#F0E4D6')
+    expect(dryColorAt(1).color.toUpperCase()).toBe('#FFF6E8')
+    expect(dryColorAt(0).roughness).toBeCloseTo(0.78)
+    expect(dryColorAt(1).roughness).toBeCloseTo(0.95)
+  })
+
+  it('湿泥端与 clay.json 的实际材质一致（M1 落 albedo 后的校准，避免过场起步跳色）', () => {
+    expect(dryColorAt(0).color.toUpperCase()).toBe(clayData.tint.toUpperCase())
+    expect(dryColorAt(0).roughness).toBeCloseTo(clayData.roughness)
   })
 
   it('中间点是两端之间，且亮度随 t 单调不减', () => {
@@ -45,6 +51,20 @@ describe('阴干：颜色插值', () => {
     expect(dryColorAt(-2).color).toBe(dryColorAt(0).color)
     expect(dryColorAt(3).color).toBe(dryColorAt(1).color)
   })
+
+  it('明度增益：湿端 1，干端 DRY_GAIN，中间单调递增', () => {
+    expect(dryGainAt(0)).toBeCloseTo(1)
+    expect(dryGainAt(1)).toBeCloseTo(DRY_GAIN)
+    expect(dryGainAt(-1)).toBeCloseTo(1)
+    expect(dryGainAt(2)).toBeCloseTo(DRY_GAIN)
+    expect(DRY_GAIN).toBeGreaterThan(1)
+    let prev = 0
+    for (let t = 0; t <= 1.0001; t += 0.1) {
+      const g = dryGainAt(t)
+      expect(g).toBeGreaterThanOrEqual(prev)
+      prev = g
+    }
+  })
 })
 
 describe('阴干：单向门', () => {
@@ -62,7 +82,7 @@ describe('阴干：单向门', () => {
   })
 
   it('不变量：阴干只加 s5_dried，其余字段原样带过（设计文档：纯视觉过场不改任何数据）', () => {
-    const s = { ...session(), s1_confirmed: true, s4_outfit: { top: 'shirt' } }
+    const s = { ...session(), s1_confirmed: true, s3_pose: { preset: 'sit' as const }, s4_outfit: { top: 'tshirt', bottom: 'jeans' } }
     const { s5_dried, ...rest } = markDried(s)
     expect(s5_dried).toBe(true)
     // 逐字段比对整局：不列字段名清单，后面加阶段（s2_shape、s6_glaze…）时这条仍守得住
