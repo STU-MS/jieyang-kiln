@@ -1,15 +1,17 @@
 {
-  "version": 5,
+  "version": 7,
   "slots": [
     { "key": "hair", "pieces": ["short02", "short04", "bob01", "bob02", "afro01", "braid01", "long01", "ponytail01"] },
     { "key": "top", "pieces": ["tshirt", "shirt", "hoodie", "dress"] },
     { "key": "bottom", "pieces": ["jeans", "shorts", "skirt"] },
+    { "key": "shoes", "pieces": ["shoes01", "sneaker01", "slim01", "boots01", "chunky01", "longboot01"] },
     { "key": "outerwear", "pieces": ["none", "jacket", "trenchcoat"] }
   ],
   "defaults": {
     "hair": "bob02",
     "top": "tshirt",
     "bottom": "jeans",
+    "shoes": "shoes01",
     "outerwear": "none"
   },
   "pieces": [
@@ -72,6 +74,30 @@
     {
       "key": "skirt", "slot": "bottom", "asset": "outfit.skirt",
       "source": "kblood/CharacterCreator output/clothing_skirt.glb（CC0-1.0）：female_elegantsuit01 的半身裙"
+    },
+    {
+      "key": "shoes01", "slot": "shoes", "asset": "outfit.shoes01",
+      "source": "kblood/CharacterCreator output/clothing_shoes.glb（CC0-1.0）：MakeHuman 系统布鞋，工具裁材质与用不到的 morph，切口 0.168、底加厚 8mm、封口填平 → 布鞋"
+    },
+    {
+      "key": "sneaker01", "slot": "shoes", "asset": "outfit.sneaker01",
+      "source": "clothing_boots.glb 派生：切口 0.172、底加厚 18mm 并外扩 10%、楦宽 ×1.05、鞋长 ×1.02 → 厚底运动鞋"
+    },
+    {
+      "key": "slim01", "slot": "shoes", "asset": "outfit.slim01",
+      "source": "clothing_shoes.glb 派生：切口 0.162、底加厚 6mm、鞋长 ×1.06 → 瘦长的便鞋"
+    },
+    {
+      "key": "boots01", "slot": "shoes", "asset": "outfit.boots01",
+      "source": "clothing_shoes.glb 派生：切口 0.205、底加厚 10mm、底外扩 6% → 及踝短靴"
+    },
+    {
+      "key": "chunky01", "slot": "shoes", "asset": "outfit.chunky01",
+      "source": "clothing_boots.glb 派生：切口 0.225、底加厚 28mm 外扩 14%、楦宽 ×1.07、鞋长 ×0.98 → 厚底工装靴"
+    },
+    {
+      "key": "longboot01", "slot": "shoes", "asset": "outfit.longboot01",
+      "source": "clothing_shoes.glb 派生：鞋筒从 0.12 起拉长 90mm、切口 0.288 → 长筒靴"
     },
     {
       "key": "jacket", "slot": "outerwear", "asset": "outfit.jacket",

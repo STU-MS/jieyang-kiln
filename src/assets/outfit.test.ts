@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { assetId } from './manifest'
 import { OUTFIT_PIECES, OUTFIT_SLOTS, piecesInSlot } from '../sim/outfit'
+import { CUT_ANKLE_VERTS, isAnkleBone } from '../render/footwear'
 
 /**
  * 衣服 / 发型资产的契约（issue #29 + PR #25 评审）：
@@ -14,7 +15,12 @@ import { OUTFIT_PIECES, OUTFIT_SLOTS, piecesInSlot } from '../sim/outfit'
 interface GlbJson {
   meshes: {
     name?: string
-    primitives: { attributes: Record<string, number>; targets?: unknown[]; material?: number }[]
+    primitives: {
+      attributes: Record<string, number>
+      indices?: number
+      targets?: unknown[]
+      material?: number
+    }[]
     extras?: { targetNames?: string[] }
   }[]
   skins?: { joints: number[] }[]
@@ -273,6 +279,243 @@ describe('衣服资产：按槽位凑齐全身', () => {
   it('每个槽位至少两件可选（外套可以选 none）', () => {
     for (const slot of OUTFIT_SLOTS) {
       expect(piecesInSlot(slot.key).length, `${slot.key} 没得挑`).toBeGreaterThanOrEqual(2)
+    }
+  })
+})
+
+/**
+ * 鞋（issue #44）：穿鞋时「脚踝以下的模型换成鞋」，所以鞋必须自己站得住。
+ *
+ * v3.7 把鞋槽整个去掉，理由是「鞋头面片缺失、脚趾始终露在外面」。复核下来两条都不成立：
+ * 鞋头有面（z>0.17 有 279 个三角形、朝前的法线 128 个）、鞋底也在（内衬把底封了，
+ * 脚掌范围内往下打射线处处命中）。真正的毛病是**壳按脚型生成**：把脚型壳套在脚上，
+ * 两者贴合到同一个曲面，脚自然从鞋腔里穿出来，再怎么沿法线外推也还是脚型。
+ *
+ * 所以改成替换：脚不画了，鞋自己就是脚。这样鞋要交代四件事——
+ * 底是封的（脚不在里面，看进去就是空的）、把脚整个包住、鞋筒盖过脚踝的切口、
+ * 脚踝以下的权重落在脚掌 / 脚趾上（脚那块的形变与姿势由鞋接）。
+ */
+describe('鞋资产：脚踝以下换成鞋（#44）', () => {
+  const shoes = OUTFIT_PIECES.filter((piece) => piece.slot === 'shoes')
+  /** 人物单脚在模型空间的包围盒（与 body.clay 实测一致，见 tools 里的取法） */
+  const FOOT = { x: [0.143, 0.234] as const, y: [0.0, 0.096] as const, z: [-0.029, 0.205] as const }
+
+  it('鞋槽至少有两件可选（布鞋 / 短靴）', () => {
+    expect(shoes.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('鞋底是封住的：人物脚掌范围内每一格，往下打射线都打在鞋底上', () => {
+    for (const piece of shoes) {
+      const glb = glbBinary(assetId(piece.asset).url)
+      const prim = glb.json.meshes[0].primitives[0]
+      const pos = readAccessor(glb, prim.attributes.POSITION)
+      const idx = readAccessor(glb, prim.indices as number)
+      const base = Math.min(...pos.map((p) => p[1]))
+      // 脚掌范围往里收 10 mm：边缘是鞋墙，本来就没有底
+      const x0 = FOOT.x[0] + 0.01
+      const x1 = FOOT.x[1] - 0.01
+      const z0 = FOOT.z[0] + 0.01
+      const z1 = FOOT.z[1] - 0.01
+      let tested = 0
+      const open: string[] = []
+      for (let i = 0; i < 6; i++) {
+        for (let j = 0; j < 9; j++) {
+          const px = x0 + ((i + 0.5) / 6) * (x1 - x0)
+          const pz = z0 + ((j + 0.5) / 9) * (z1 - z0)
+          let lowest = Infinity
+          for (let t = 0; t < idx.length; t += 3) {
+            const [a, b, c] = [pos[idx[t][0]], pos[idx[t + 1][0]], pos[idx[t + 2][0]]]
+            // 竖直射线与三角形求交：只看 xz 平面的重心坐标，再插值出 y
+            const det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])
+            if (Math.abs(det) < 1e-12) continue
+            const u = ((px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2])) / det
+            const v = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / det
+            if (u < 0 || v < 0 || u + v > 1) continue
+            lowest = Math.min(lowest, a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]))
+          }
+          tested++
+          // 2 cm 容差：鞋底本身是折面（足弓比前掌高、鞋跟又低下去），不是一张平面
+          if (lowest > base + 0.02) open.push(`(${px.toFixed(3)},${pz.toFixed(3)})→${lowest.toFixed(3)}`)
+        }
+      }
+      expect(tested).toBeGreaterThan(40)
+      expect(open, `${piece.key} 的鞋底有 ${open.length} 处没封上：${open.slice(0, 4).join(' ')}`).toEqual([])
+    }
+  })
+
+  it('鞋腔是封住的：一条敞边都不剩，脚踝开口那里往下打也不会漏到鞋底', () => {
+    // 作者要求「对鞋内进行自动填充」（#44）。上游鞋壳是开筒的，腿与鞋口之间有一圈真正的洞；
+    // tools/make-shoe-variants.mjs 把网格的每一个边界环都用「补一个中心点 + 扇形」封掉。
+    // 这里两条验收：
+    // ① 水密——每条边都正好被两个三角形用到。只要有一个环没封上，就会留下只被用一次的边。
+    // ② 填充高度——从鞋口正中往下打，命中的面必须远高于脚踝的切口（0.096），
+    //    而不是一路漏到鞋底。封盖是顺着歪掉的鞋口封的（鞋口本身就不是一个水平面），
+    //    所以不要求与最高点齐平，只要求「填到了鞋口附近」。
+    for (const piece of shoes) {
+      const glb = glbBinary(assetId(piece.asset).url)
+      const prim = glb.json.meshes[0].primitives[0]
+      const pos = readAccessor(glb, prim.attributes.POSITION)
+      const idx = readAccessor(glb, prim.indices as number)
+
+      const edgeUse = new Map<string, number>()
+      for (let t = 0; t < idx.length; t += 3) {
+        const tri = [idx[t][0], idx[t + 1][0], idx[t + 2][0]]
+        for (let k = 0; k < 3; k++) {
+          const a = tri[k]
+          const b = tri[(k + 1) % 3]
+          const key = a < b ? `${a}_${b}` : `${b}_${a}`
+          edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1)
+        }
+      }
+      const open = [...edgeUse.entries()].filter(([, n]) => n === 1).map(([k]) => k)
+      expect(open.length, `${piece.key} 还有 ${open.length} 条敞边没封上：${open.slice(0, 4).join(' ')}`).toBe(
+        0,
+      )
+
+      // 鞋口那一圈：最高一层顶点（切口边 + 封盖的环），用它算鞋口中心与半径，
+      // 不写死坐标——六款的鞋口高度、楦宽都不一样
+      const top = Math.max(...pos.map((p) => p[1]))
+      const rim = pos.filter((p) => p[0] > 0 && p[1] > top - 0.002)
+      expect(rim.length, `${piece.key} 的鞋口那一层几乎没有顶点`).toBeGreaterThan(4)
+      const cx = rim.reduce((s, p) => s + p[0], 0) / rim.length
+      const cz = rim.reduce((s, p) => s + p[2], 0) / rim.length
+      const rx = (Math.max(...rim.map((p) => p[0])) - Math.min(...rim.map((p) => p[0]))) / 2
+      const rz = (Math.max(...rim.map((p) => p[2])) - Math.min(...rim.map((p) => p[2]))) / 2
+
+      for (let i = -1; i <= 1; i++) {
+        for (let j = -1; j <= 1; j++) {
+          const px = cx + i * rx * 0.3
+          const pz = cz + j * rz * 0.3
+          let highest = -Infinity
+          for (let t = 0; t < idx.length; t += 3) {
+            const [a, b, c] = [pos[idx[t][0]], pos[idx[t + 1][0]], pos[idx[t + 2][0]]]
+            const det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])
+            if (Math.abs(det) < 1e-12) continue
+            const u = ((px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2])) / det
+            const v = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / det
+            if (u < 0 || v < 0 || u + v > 1) continue
+            highest = Math.max(highest, a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]))
+          }
+          expect(highest, `${piece.key} 在 (${px.toFixed(3)},${pz.toFixed(3)}) 漏空了`).toBeGreaterThan(
+            FOOT.y[1] + 0.015,
+          )
+        }
+      }
+    }
+  })
+
+  it('鞋把脚整个包住：鞋的包围盒盖住人物单脚，鞋筒也容得下小腿', () => {
+    // 脚不画了以后，「鞋比脚大」这件事必须由资产保证：小于脚就是脚从鞋里穿出来
+    const body = glbJson(assetId('body.clay').url).json
+    const bodyPrim = body.meshes[0].primitives[0]
+    const bodyPos = body.accessors?.[bodyPrim.attributes.POSITION] as { min: number[]; max: number[] }
+    for (const piece of shoes) {
+      const json = glbJson(assetId(piece.asset).url).json
+      const prim = json.meshes[0].primitives[0]
+      const box = json.accessors?.[prim.attributes.POSITION] as { min: number[]; max: number[] }
+      // 两只脚在一个网格里：x 只与「单脚那一半」比，y / z 与整只脚比
+      expect(box.max[0], `${piece.key} 在 x 方向没盖住脚`).toBeGreaterThanOrEqual(FOOT.x[1])
+      expect(box.min[2], `${piece.key} 的鞋跟没包住脚跟`).toBeLessThanOrEqual(FOOT.z[0])
+      expect(box.max[2], `${piece.key} 的鞋头没包住脚尖`).toBeGreaterThanOrEqual(FOOT.z[1])
+      expect(box.min[1], `${piece.key} 的鞋底比脚底高`).toBeLessThanOrEqual(0)
+      // 鞋筒要高过脚踝：腿踝以下不画了，切口得在鞋筒里面
+      expect(box.max[1], `${piece.key} 太矮，盖不住脚踝的切口`).toBeGreaterThan(FOOT.y[1] * 1.5)
+    }
+    expect(bodyPos.max[1]).toBeGreaterThan(1.5)
+  })
+
+  it('鞋筒盖过脚踝的切口：腿的切口环整个落在鞋筒的横截面里', () => {
+    // 这条是「替换」能不能成立的关键。脚被去掉以后，腿在脚踝处留下一圈开口的切口；
+    // 鞋筒如果比小腿细、或者比切口低，从侧面就能看见一圈空心的断腿。
+    // 判别用与运行时同一套骨集（footwear 的 isAnkleBone），不另立一份。
+    const glb = glbBinary(assetId('body.clay').url)
+    const prim = glb.json.meshes[0].primitives[0]
+    const names = jointNames(glb.json)
+    const pos = readAccessor(glb, prim.attributes.POSITION)
+    const idx = readAccessor(glb, prim.indices as number)
+    const joints = readAccessor(glb, prim.attributes.JOINTS_0)
+    const weights = readAccessor(glb, prim.attributes.WEIGHTS_0)
+    const ankleDown = new Uint8Array(pos.length)
+    for (let v = 0; v < pos.length; v++) {
+      let best = 0
+      for (let k = 0; k < joints[v].length; k++) if (weights[v][k] > weights[v][best]) best = k
+      ankleDown[v] = isAnkleBone(names[joints[v][best]] ?? '') ? 1 : 0
+    }
+    // 切口环 = 被去掉的三角形里、自己还留在画面上的那些顶点。
+    // 门槛与 footwear.withoutFeet 一致：沾一个脚骨顶点就整片去掉
+    const cut = new Set<number>()
+    for (let t = 0; t < idx.length; t += 3) {
+      const tri = [idx[t][0], idx[t + 1][0], idx[t + 2][0]]
+      if (tri.reduce((n, v) => n + ankleDown[v], 0) < CUT_ANKLE_VERTS) continue
+      for (const v of tri) if (!ankleDown[v]) cut.add(v)
+    }
+    expect(cut.size, '人物脚踝处没有切口，脚骨判定错了').toBeGreaterThan(10)
+
+    for (const side of [1, -1]) {
+      const ring = [...cut].filter((v) => (pos[v][0] > 0 ? 1 : -1) === side)
+      const ringBox = {
+        x: [Math.min(...ring.map((v) => pos[v][0])), Math.max(...ring.map((v) => pos[v][0]))],
+        y: [Math.min(...ring.map((v) => pos[v][1])), Math.max(...ring.map((v) => pos[v][1]))],
+        z: [Math.min(...ring.map((v) => pos[v][2])), Math.max(...ring.map((v) => pos[v][2]))],
+      }
+      for (const piece of shoes) {
+        const shoe = glbBinary(assetId(piece.asset).url)
+        const shoePrim = shoe.json.meshes[0].primitives[0]
+        const shoePos = readAccessor(shoe, shoePrim.attributes.POSITION)
+        // 只取切口那一层的顶点：鞋筒在脚掌处当然比脚宽，比的是脚踝这一圈
+        const band = shoePos.filter(
+          (p) => (p[0] > 0 ? 1 : -1) === side && p[1] >= ringBox.y[0] && p[1] <= ringBox.y[1],
+        )
+        expect(band.length, `${piece.key} 在脚踝高度没有面，鞋筒太矮`).toBeGreaterThan(20)
+        const bx = [Math.min(...band.map((p) => p[0])), Math.max(...band.map((p) => p[0]))]
+        const bz = [Math.min(...band.map((p) => p[2])), Math.max(...band.map((p) => p[2]))]
+        expect(bx[0], `${piece.key} 的鞋筒在小腿内侧比切口窄`).toBeLessThan(ringBox.x[0])
+        expect(bx[1], `${piece.key} 的鞋筒在小腿外侧比切口窄`).toBeGreaterThan(ringBox.x[1])
+        expect(bz[0], `${piece.key} 的鞋筒在后侧比切口窄`).toBeLessThan(ringBox.z[0])
+        expect(bz[1], `${piece.key} 的鞋筒在前侧比切口窄`).toBeGreaterThan(ringBox.z[1])
+      }
+    }
+  })
+
+  it('脚踝以下由脚骨带动：权重只落在脚掌 / 脚趾 / 小腿这一段', () => {
+    // 作者要求「鞋承担脚面区域的绑定/蒙皮骨架」。鞋壳是照脚那一段绑的：脚掌与脚趾
+    // （ball_* / foot_*）占大头，脚踝一带留给 calf_* 做过渡——这正是上游 MakeHuman
+    // 的绑法（脚踝处权重混小腿，转身时鞋口才不会被拉断），所以断言按这一段骨集来看，
+    // 不是「必须 100% 是 foot_*」。
+    for (const piece of shoes) {
+      const glb = glbBinary(assetId(piece.asset).url)
+      const prim = glb.json.meshes[0].primitives[0]
+      const jointNamesOf = (glb.json.skins?.[0]?.joints ?? []).map((i) => glb.json.nodes[i]?.name ?? '')
+      const pos = readAccessor(glb, prim.attributes.POSITION)
+      const joints = readAccessor(glb, prim.attributes.JOINTS_0)
+      const weights = readAccessor(glb, prim.attributes.WEIGHTS_0)
+      let inFoot = 0
+      let footWeight = 0
+      let totalWeight = 0
+      const strays = new Map<string, number>()
+      for (let v = 0; v < pos.length; v++) {
+        if (pos[v][1] > 0.05) continue
+        inFoot++
+        let best = 0
+        for (let k = 0; k < joints[v].length; k++) if (weights[v][k] > weights[v][best]) best = k
+        const dominant = jointNamesOf[joints[v][best]] ?? '?'
+        if (!/^(foot|ball|calf)_/.test(dominant)) strays.set(dominant, (strays.get(dominant) ?? 0) + 1)
+        for (let k = 0; k < joints[v].length; k++) {
+          const name = jointNamesOf[joints[v][k]] ?? ''
+          totalWeight += weights[v][k]
+          if (name.startsWith('foot_') || name.startsWith('ball_')) footWeight += weights[v][k]
+        }
+      }
+      expect(inFoot, `${piece.key} 在脚踝以下没有顶点`).toBeGreaterThan(100)
+      expect(
+        [...strays].map(([n, c]) => `${n}:${c}`).join(' '),
+        `${piece.key} 脚踝以下有顶点绑到了这一串以外的骨上`,
+      ).toBe('')
+      const share = footWeight / totalWeight
+      expect(
+        share,
+        `${piece.key} 脚踝以下只有 ${(share * 100).toFixed(1)}% 的权重在脚掌 / 脚趾上，鞋不跟脚动`,
+      ).toBeGreaterThanOrEqual(0.65)
     }
   })
 })

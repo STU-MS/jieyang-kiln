@@ -11,11 +11,12 @@ import {
   undressAll,
   visiblePieces,
   wearPiece,
+  wearsShoes,
 } from './outfit'
 
 describe('衣服：槽位数据表自洽', () => {
-  it('四个槽位，顺序固定（抽屉按这个顺序开）', () => {
-    expect(OUTFIT_SLOT_KEYS).toEqual(['hair', 'top', 'bottom', 'outerwear'])
+  it('五个槽位，顺序固定（抽屉按这个顺序开）', () => {
+    expect(OUTFIT_SLOT_KEYS).toEqual(['hair', 'top', 'bottom', 'shoes', 'outerwear'])
     expect(OUTFIT_SLOTS.map((s) => s.key)).toEqual([...OUTFIT_SLOT_KEYS])
   })
 
@@ -47,15 +48,15 @@ describe('衣服：槽位数据表自洽', () => {
 })
 
 describe('衣服：默认全身穿齐', () => {
-  it('defaults 覆盖头发 / 上衣 / 下身 ，没有半裸', () => {
-    for (const slot of ['hair', 'top', 'bottom'] as const) {
+  it('defaults 覆盖头发 / 上衣 / 下身 / 鞋，没有半裸也没有光脚', () => {
+    for (const slot of ['hair', 'top', 'bottom', 'shoes'] as const) {
       expect(OUTFIT_DEFAULTS[slot], `${slot} 没有默认值`).toBeTruthy()
     }
   })
 
-  it('新局（没存档）渲染出三件：头发 + 上衣 + 下身', () => {
+  it('新局（没存档）渲染出四件：头发 + 上衣 + 下身 + 鞋', () => {
     expect(visiblePieces(undefined).map((p) => p.key).sort()).toEqual([
-      'bob02', 'jeans', 'tshirt',
+      'bob02', 'jeans', 'shoes01', 'tshirt',
     ])
   })
 
@@ -93,6 +94,16 @@ describe('衣服：组件化换装', () => {
 
   it('全脱 = 五槽都 none，一件都不显示', () => {
     expect(visiblePieces(undressAll())).toHaveLength(0)
+  })
+
+  it('穿鞋与否：只由鞋槽决定，脱成赤足就把脚还回来', () => {
+    // 渲染层按这个决定「脚踝以下的模型画不画」，所以它必须是纯规则、看得懂的单点判定
+    expect(wearsShoes(undefined)).toBe(true) // 默认穿着布鞋
+    expect(wearsShoes({ shoes: 'boots01' })).toBe(true)
+    expect(wearsShoes({ shoes: 'none' })).toBe(false)
+    expect(wearsShoes(undressAll())).toBe(false)
+    // 别的槽位怎么换都不影响脚
+    expect(wearsShoes({ top: 'dress', bottom: 'none', shoes: 'shoes01' })).toBe(true)
   })
 
   it('未注册的槽位 / 件抛错', () => {

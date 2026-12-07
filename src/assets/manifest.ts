@@ -12,6 +12,12 @@ export type AssetId =
   | 'outfit.skirt'
   | 'outfit.jacket'
   | 'outfit.trenchcoat'
+  | 'outfit.shoes01'
+  | 'outfit.sneaker01'
+  | 'outfit.slim01'
+  | 'outfit.boots01'
+  | 'outfit.chunky01'
+  | 'outfit.longboot01'
   | 'outfit.hair.short02'
   | 'outfit.hair.short04'
   | 'outfit.hair.bob01'
@@ -116,6 +122,48 @@ export const assets: Record<AssetId, AssetEntry> = {
     url: 'assets/outfit/trenchcoat.glb',
     license: 'CC0-1.0',
     source: 'kblood/CharacterCreator output/clothing_trenchcoat.glb',
+  },
+  // 鞋（#44）：同一仓库的 clothing_shoes / clothing_boots，同样 53 骨逐一同名、同一模型空间。
+  // 两只脚在同一个网格里（x 正负各一只），与其它分件一样按件加载、按件裁剪。
+  // v3.7 记的「鞋头面片缺失」复核不成立：鞋头有面，鞋底也在——真正的毛病是鞋壳按脚型生成，
+  // 脚穿在里面必然从鞋腔穿出来。所以穿鞋时人物的脚不画（parts.setFootwear），脚面由鞋承担。
+  // 再走 tools/make-shoe-variants.mjs 做「切 + 封 + 拉」：切口平面即新鞋口，封盖把鞋腔填到
+  // 与鞋口齐平（#44 维护者要求的「自动填充」），六款只差参数（切口高度 / 底厚 / 楦宽 / 鞋长）。
+  'outfit.shoes01': {
+    id: 'outfit.shoes01',
+    url: 'assets/shoes/shoes01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_shoes.glb',
+  },
+  'outfit.sneaker01': {
+    id: 'outfit.sneaker01',
+    url: 'assets/shoes/sneaker01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_boots.glb',
+  },
+  'outfit.slim01': {
+    id: 'outfit.slim01',
+    url: 'assets/shoes/slim01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_shoes.glb',
+  },
+  'outfit.boots01': {
+    id: 'outfit.boots01',
+    url: 'assets/shoes/boots01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_shoes.glb',
+  },
+  'outfit.chunky01': {
+    id: 'outfit.chunky01',
+    url: 'assets/shoes/chunky01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_boots.glb',
+  },
+  'outfit.longboot01': {
+    id: 'outfit.longboot01',
+    url: 'assets/shoes/longboot01.glb',
+    license: 'CC0-1.0',
+    source: 'kblood/CharacterCreator output/clothing_shoes.glb',
   },
   // 发型：同一仓库的 hair_*.glb，同样 53 骨逐一同名。泥胎阶段同色，UV 留给 #31 上釉。
   'outfit.hair.short02': {

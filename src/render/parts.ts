@@ -12,6 +12,7 @@ import { poseOf, poseYaw } from '../sim/shape'
 import { chunkRadius, chunkVolume, createClayMaterial, SPLIT_ANIM, SPLIT_SECONDS } from './clay'
 import { applyJointPositions, boneWorldsAt, jointAnchors, morphedJointPositions, morphedVertex, type JointAnchor } from './joints'
 import { createClayBlob, type BlobBall, type ClayBlob } from './metaball'
+import { withoutFeet } from './footwear'
 import { statureDelta } from './stature'
 
 /**
@@ -55,6 +56,19 @@ const FIGURE_QUAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,
 
 /** 蒙皮绑定矩阵：顶点就在骨骼的模型空间里，恒等即可（DetachedBindMode）。 */
 const IDENTITY_BIND = new THREE.Matrix4()
+
+/**
+ * 换一份渲染索引（主网格与封口面共用）。
+ *
+ * 同一份就别重设：`setIndex` 会让 three 重新上传整块索引。换完要重算包围球——
+ * 视锥剔除吃它，穿着鞋时往里缩了一圈，不重算可能被整块裁掉。
+ */
+function swapIndex(geo: THREE.BufferGeometry, next: ArrayLike<number>): void {
+  const current = geo.getIndex()
+  if (current && current.array === next) return
+  geo.setIndex(new THREE.BufferAttribute(next as Uint32Array, 1))
+  geo.computeBoundingSphere()
+}
 
 const DEG2RAD = Math.PI / 180
 const DISPLAY = BIRTH.display
@@ -171,6 +185,12 @@ export interface PartRig {
   generatedMorphsFor(geo: THREE.BufferGeometry): ReadonlyArray<{ readonly name: string; readonly delta: Float32Array }>
   /** 四个部位的 morph 权重按名字合并（取绝对值最大的那个）：衣服只有一套权重数组。 */
   mergedMorphWeights(): Record<string, number>
+  /**
+   * ④ 鞋（#44）：穿鞋时把「脚踝以下的模型」从渲染里去掉，脚面完全由鞋承担。
+   * 只换渲染索引——体积、贴桌最低点、关节锚点用的还是全量那份，所以穿着鞋拉滑杆
+   * 不会把泥量换算和贴桌高度带偏。脱鞋（或换回赤足）传 false 就原样回来。
+   */
+  setFootwear(worn: boolean): void
   dispose(): void
 }
 
@@ -194,6 +214,22 @@ interface PartSlot {
   /** 该部位自己的几何（共享顶点 + 本部位的索引）：算体积用 */
   readonly geometry: THREE.BufferGeometry
   readonly index: Uint32Array
+  /**
+   * 穿鞋时用的渲染索引：脚踝以下整片去掉（只对腿部有效，别的部位为 null）。
+   * 与 `index` 分开存，是为了让体积 / 贴桌 / 关节这些计算永远吃全量那份。
+   */
+  readonly footless: Uint32Array | null
+  /**
+   * 封口面（子网格）与它穿鞋时用的索引。
+   *
+   * 腿部位的封口面盖的是整块部位的所有开口——**包括脚底/脚趾那圈**。穿鞋时只换主网格的
+   * 索引的话，这块封口会留在脚上：它按 `ball_*` 的权重蒙皮，而姿势把 `ball_*` 转了近 180°，
+   * 结果就是鞋头前面的桌面上散着几片碎屑（实拍抓到过）。所以封口面也要按同一套规则切。
+   */
+  readonly capMesh: THREE.SkinnedMesh | null
+  readonly capFootless: Uint32Array | null
+  /** 封口面的原始索引（穿鞋时切过，脱鞋要还回来） */
+  readonly capIndex: Uint32Array | null
   /** 体积积分的参考点（包围盒中心），切开的部位用它当锥顶 */
   readonly pivot: THREE.Vector3
   /** 部位自身（静置、中性形变）的体积：显示缩放由泥块体积反解 */
@@ -382,8 +418,9 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
       // 封口面也蒙皮（皮肤权重照抄），摆姿势时跟着切口走，不会留在原地成「浮片」。
       const capTris = CAP.enabled ? capCuts(geo, partIdx, CAP) : null
       const capGeo = capTris ? buildCap(geo, capTris, CAP.lift) : null
+      let capMesh: THREE.SkinnedMesh | null = null
       if (capGeo) {
-        const capMesh = new THREE.SkinnedMesh(capGeo, material)
+        capMesh = new THREE.SkinnedMesh(capGeo, material)
         capMesh.morphTargetDictionary = mesh.morphTargetDictionary
         capMesh.morphTargetInfluences = mesh.morphTargetInfluences
         capMesh.castShadow = true
@@ -412,6 +449,14 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
         bounds,
         geometry: partGeo,
         index: partIdx,
+        footless: part === 'legs' ? withoutFeet(geo, partIdx, boneNames) : null,
+        capMesh,
+        // 封口面的顶点是另外一份拷贝，但蒙皮权重照抄过来了，所以同一套判定照样能用
+        capFootless:
+          part === 'legs' && capMesh?.geometry.getIndex()
+            ? withoutFeet(capMesh.geometry, capMesh.geometry.getIndex()!.array as Uint32Array, boneNames)
+            : null,
+        capIndex: (capMesh?.geometry.getIndex()?.array as Uint32Array | undefined) ?? null,
         pivot: bounds.center.clone(),
         volume: restVolume,
         halfExtent: Math.max(bounds.half.x, bounds.half.y, bounds.half.z),
@@ -897,6 +942,16 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
         }
       }
       return out
+    },
+    setFootwear(worn) {
+      const slot = slots.legs
+      if (!slot) return
+      // 主网格与封口面各切一套：封口面盖的也是「整块部位」的开口，脚底那圈跟着脚一起走
+      swapIndex(slot.geometry, worn && slot.footless ? slot.footless : slot.index)
+      if (slot.capMesh && slot.capFootless) {
+        const back = worn ? slot.capFootless : slot.capIndex
+        if (back) swapIndex(slot.capMesh.geometry, back)
+      }
     },
     dispose() {
       disposed = true

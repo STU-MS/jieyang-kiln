@@ -4,10 +4,12 @@ import { assetId } from '../assets/manifest'
 import type { Part } from '../game/types'
 import type { PartRig } from './parts'
 import { createClayMaterial } from './clay'
+import { retargetBallToFoot } from './footwear'
 import { dryColorAt, dryGainAt } from '../sim/dry'
 import {
   OUTFIT_PIECES,
   visiblePieces,
+  wearsShoes,
   type OutfitPiece,
   type OutfitSlotKey,
   type OutfitSlots,
@@ -63,6 +65,9 @@ const OUTSET: Record<OutfitSlotKey, number> = {
   hair: 0.022,
   top: 0.004,
   bottom: 0.004,
+  // 鞋只推 3 mm。别的槽位要靠外推把壳推离皮肤，鞋不用——穿鞋时脚根本不画（parts.setFootwear），
+  // 不存在深度竞争；鞋筒本来就有 5~9 mm 余量容得下小腿。推多了就成雨靴了。
+  shoes: 0.003,
   outerwear: 0.008,
 }
 
@@ -89,6 +94,8 @@ const PART_OF_SLOT: Record<OutfitSlotKey, Part> = {
   hair: 'head',
   top: 'body',
   bottom: 'legs',
+  // 两只脚都在腿那一块里（腿部位的索引同时覆盖左右小腿与脚），鞋跟着腿的变换走
+  shoes: 'legs',
   outerwear: 'body',
 }
 
@@ -232,8 +239,15 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     const mesh: THREE.SkinnedMesh = source
 
     const geo = mesh.geometry
-    // 鞋壳的三角形绕序约一半是反的（顶点法线 45% 朝内），单面渲染时外表面被当背面剔除、
-    // 整只消失；双面又能让内壁抢到前面显成惨白。先把绕序统一朝外再重算法线。
+    // 鞋的脚面那段在上游是 100% 绑 ball_*，本骨架的姿势又把 ball_* 转了近 180°：
+    // 整片脚面会被掀翻成一片「盖子」，鞋筒还立在脚踝上、中间裂开。换成同侧 foot_* 就躺平了
+    // （详见 footwear.ts retargetBallToFoot）。必须在算 gen_* 之前改：生成器按骨骼权重分类顶点。
+    if (def.slot === 'shoes') {
+      retargetBallToFoot(
+        geo,
+        mesh.skeleton.bones.map((bone) => bone.name),
+      )
+    }
     if (def.slot === 'hair') {
       growAroundHead(geo, 1.15, 1.15)
       // 按人物「形变后」的真实头顶对齐：捏脸滑杆用 morph 改头顶高度，现成发型没有
@@ -417,6 +431,8 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     show(slots) {
       current = slots
       applyVisibility()
+      // 穿鞋 = 脚踝以下的模型换成鞋（#44）：鞋自己的鞋头就是脚，脚不再从鞋里穿出来
+      parts.setFootwear(wearsShoes(slots))
       for (const piece of visiblePieces(slots)) {
         const loaded = pieces.get(piece.key)
         if (loaded) syncOne(loaded)
@@ -435,6 +451,8 @@ export function createOutfitRig({ parts }: { parts: PartRig }): OutfitRig {
     },
     dispose() {
       disposed = true
+      // 衣服 rig 收掉时把脚还回去：下一份 rig / 别的阶段重新 show 时再按穿着重新决定
+      parts.setFootwear(false)
       for (const piece of pieces.values()) {
         piece.mesh.removeFromParent()
         piece.mesh.geometry.dispose()

@@ -4,15 +4,15 @@ import type { AssetId } from '../assets/manifest'
 /**
  * 衣服规则（设计文档 §2.4，issue #29）：按槽位组件化换装，像芭比娃娃一样逐项挑。
  *
- * 上游资产是分件的（hair / top / bottom / outerwear），单穿一件身上总有一半
- * 是裸的。所以这里把「穿了什么」拆成四个槽位，每槽各自选一件；数据表还给出 defaults，
+ * 上游资产是分件的（hair / top / bottom / shoes / outerwear），单穿一件身上总有一半
+ * 是裸的。所以这里把「穿了什么」拆成五个槽位，每槽各自选一件；数据表还给出 defaults，
  * 没穿过的玩家一进衣服阶段就是从头到脚穿齐的泥胎，不会出现半裸。
  *
  * 颜色不归这里管：所有资产裁掉了自带贴图，运行时统一挂 createClayMaterial()。
  * 上釉阶段（#31）才给整尊上色，靠的还是资产里保留的 TEXCOORD_0。
  */
-export type OutfitSlotKey = 'hair' | 'top' | 'bottom' | 'outerwear'
-export const OUTFIT_SLOT_KEYS: readonly OutfitSlotKey[] = ['hair', 'top', 'bottom', 'outerwear']
+export type OutfitSlotKey = 'hair' | 'top' | 'bottom' | 'shoes' | 'outerwear'
+export const OUTFIT_SLOT_KEYS: readonly OutfitSlotKey[] = ['hair', 'top', 'bottom', 'shoes', 'outerwear']
 
 export interface OutfitPiece {
   readonly key: string
@@ -27,7 +27,7 @@ export interface OutfitSlotDef {
   readonly pieces: readonly string[]
 }
 
-/** 存档里记的就是这四个槽位；缺失的键 = 用 defaults。 */
+/** 存档里记的就是这五个槽位；缺失的键 = 用 defaults。 */
 export type OutfitSlots = Partial<Record<OutfitSlotKey, string>>
 
 export const OUTFIT_SLOTS: readonly OutfitSlotDef[] = data.slots as readonly OutfitSlotDef[]
@@ -95,9 +95,9 @@ export function wearPiece(slots: OutfitSlots | undefined, slot: OutfitSlotKey, k
   return next
 }
 
-/** 全脱：四槽都写 'none'，读档后仍是裸身。 */
+/** 全脱：五槽都写 'none'，读档后仍是裸身。 */
 export function undressAll(): OutfitSlots {
-  return { hair: 'none', top: 'none', bottom: 'none', outerwear: 'none' }
+  return { hair: 'none', top: 'none', bottom: 'none', shoes: 'none', outerwear: 'none' }
 }
 
 /** 连身裙自己盖住下身：这时 bottom 不再显示，避免两层布叠在一起。 */
@@ -111,4 +111,15 @@ export function visiblePieces(slots: OutfitSlots | undefined): readonly OutfitPi
     keys.add(key)
   }
   return OUTFIT_PIECES.filter((p) => keys.has(p.key))
+}
+
+/**
+ * 脚上有没有鞋（#44）。
+ *
+ * 渲染层靠它决定「脚踝以下的模型还画不画」：穿着鞋时人物的脚整片不画，脚面由鞋承担，
+ * 这样鞋自己的鞋头就是脚型，不会出现脚趾从鞋腔穿出来（v3.7 的老问题）。
+ * 脱成赤足就画回来——泥胎赤足本来就是允许的状态，上釉前不违和。
+ */
+export function wearsShoes(slots: OutfitSlots | undefined): boolean {
+  return visiblePieces(slots).some((piece) => piece.slot === 'shoes')
 }
