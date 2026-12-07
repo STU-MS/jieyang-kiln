@@ -123,6 +123,10 @@
   "glaze.brush": "笔刷",
   "glaze.tip": "选一罐釉，点身体或衣服的某个部位，整块换色；「露胎」是擦回泥胎。右键拖动转视角，滚轮缩放。",
   "glaze.hover": "点一下：给「{name}」上色",
+  "glaze.part.arms_l": "左臂",
+  "glaze.part.arms_r": "右臂",
+  "glaze.part.legs_l": "左腿",
+  "glaze.part.legs_r": "右腿",
   "glaze.erase": "露胎",
   "glaze.clear": "全部擦掉",
   "glaze.clear.confirm": "把整块坯的釉全部擦掉？",
@@ -136,5 +140,8 @@
   "glaze.white": "白釉",
   "glaze.celadon": "水绿釉",
   "glaze.graphite": "石墨釉",
+  "glaze.amber": "黄釉",
+  "glaze.brown": "酱釉",
+  "glaze.moon": "月白釉",
   "glaze.bare": "露胎"
 }

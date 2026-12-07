@@ -48,12 +48,14 @@ export interface GlazeRig {
   beginOn(mesh: THREE.Mesh): void
   /** 某个网格对应的釉层目标 key（'body' / 'top' / …） */
   keyOf(mesh: THREE.Mesh): string
+  /** 命中点落在哪个子块上（'arms_l' / 'arms_r' …），用来提示与填色 */
+  labelAt(mesh: THREE.Mesh, u: number, v: number): string | null
   /** 落笔前拍一张快照，供撤销用（只拷这一张图的字节） */
   snapshot(mesh: THREE.Mesh): { key: string; ids: Uint8Array; thickness: Uint8Array } | null
   /** 撤销：把快照写回去并重绘 */
   restore(snapshot: { key: string; ids: Uint8Array; thickness: Uint8Array }): void
-  /** 油漆桶：把整块部位填成一种釉（BARE_ID = 擦回露胎） */
-  fill(mesh: THREE.Mesh, glazeId: number): void
+  /** 油漆桶：把点中的块填成一种釉（BARE_ID = 擦回露胎） */
+  fillAt(mesh: THREE.Mesh, u: number, v: number, glazeId: number): void
   setCursor(mesh: THREE.Mesh, point: THREE.Vector3, normal: THREE.Vector3, uvRadius: number): void
   hideCursor(): void
   /**
@@ -112,7 +114,6 @@ export function createGlazeRig(opts: {
 }): GlazeRig {
   const rawById = new Map<number, { r: number; g: number; b: number }>(GLAZES.map((g) => [g.id, parseHex(g.raw)]))
   const channels = new Map<string, Channel>()
-  const targets: Array<{ key: string; mesh: THREE.Mesh }> = []
 
   // 火线：所有目标共用同一份 uniform 对象，改一处全跟着走。
   // 默认在坯体下方 1000 m，等价于「一个像素都不算烧成」，与注入前行为一致。
@@ -126,19 +127,102 @@ export function createGlazeRig(opts: {
   }
   const fireGlowWidth: THREE.IUniform<number> = { value: fireData.front.glow.width }
 
-  const addTarget = (mesh: THREE.Mesh, key: string) => {
-    targets.push({ key, mesh })
+  interface Target {
+    /** 上色目标 id：'head' / 'arms_l' / 'top' … */
+    readonly key: string
+    /** 釉层图挂在哪个 key 上（左右手臂共用一张 'arms'） */
+    readonly layerKey: string
+    readonly mesh: THREE.Mesh
+    /** 左/右这类子块用 UV 掩码限制填充范围；整块为 null */
+    readonly mask: Uint8Array | null
   }
-  // 每个部位单独一张图：点击填充是按部位整块上色，不能再让四块身体共用一张
-  // （共用的话刷头会把身子一起染了，分界线就没了）
+  const targets: Target[] = []
+
+  /** 把一块部位的三角形按骨骼左右分成两张 UV 掩码（这样左右手臂能分开上色）。 */
+  function sideMasks(mesh: THREE.Mesh, skeleton: THREE.Skeleton, W: number, H: number): { left: Uint8Array; right: Uint8Array } {
+    const geo = mesh.geometry as THREE.BufferGeometry
+    const index = geo.index
+    const skinIndex = geo.attributes.skinIndex
+    const skinWeight = geo.attributes.skinWeight
+    const uv = geo.attributes.uv
+    const pos = geo.attributes.position
+    const left = new Uint8Array(W * H)
+    const right = new Uint8Array(W * H)
+    if (!index || !skinIndex || !skinWeight || !uv) return { left, right }
+    const names = skeleton.bones.map((b) => b.name)
+    // 顶点 → 主导骨的左右（1 = 左, -1 = 右, 0 = 中线/不参与）
+    const side = new Int8Array(pos.count)
+    for (let v = 0; v < pos.count; v++) {
+      let best = -1
+      let bw = -1
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(v, k)
+        if (w > bw) {
+          bw = w
+          best = skinIndex.getComponent(v, k)
+        }
+      }
+      const name = best >= 0 ? names[best] : ''
+      side[v] = name.endsWith('_l') ? 1 : name.endsWith('_r') ? -1 : 0
+    }
+    const idx = index.array
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t]
+      const b = idx[t + 1]
+      const c = idx[t + 2]
+      const s = side[a]
+      if (s === 0 || side[b] !== s || side[c] !== s) continue
+      const mask = s === 1 ? left : right
+      // 与 canvasPixelOfUv 同一套坐标：v 轴翻过来
+      const ax = uv.getX(a) * W
+      const ay = (1 - uv.getY(a)) * H
+      const bx = uv.getX(b) * W
+      const by = (1 - uv.getY(b)) * H
+      const cx = uv.getX(c) * W
+      const cy = (1 - uv.getY(c)) * H
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx)))
+      const x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx)))
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy)))
+      const y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy)))
+      const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+      if (Math.abs(d) < 1e-9) continue
+      for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+          const qx = px + 0.5
+          const qy = py + 0.5
+          const w1 = ((bx - qx) * (cy - qy) - (cx - qx) * (by - qy)) / d
+          const w2 = ((cx - qx) * (ay - qy) - (ax - qx) * (cy - qy)) / d
+          if (w1 >= -1e-9 && w2 >= -1e-9 && w1 + w2 <= 1 + 1e-9) mask[py * W + px] = 1
+        }
+      }
+    }
+    return { left, right }
+  }
+
+  const skeleton = opts.parts.figureSkin()?.skeleton ?? null
+  const W = 1024
+  const H = 1024
+  const layerOf = new WeakMap<THREE.Object3D, string>()
+
+  // 每个可上色块一条目标：头 / 躯干 / 左右手臂 / 左右腿 / 各衣服分件
   for (const part of ['head', 'body', 'arms', 'legs'] as const) {
     const mesh = opts.parts.figurePart(part)
-    if (mesh) addTarget(mesh, part)
+    if (!mesh) continue
+    if ((part === 'arms' || part === 'legs') && skeleton) {
+      const { left, right } = sideMasks(mesh, skeleton, W, H)
+      targets.push({ key: `${part}_l`, layerKey: part, mesh, mask: left })
+      targets.push({ key: `${part}_r`, layerKey: part, mesh, mask: right })
+    } else {
+      targets.push({ key: part, layerKey: part, mesh, mask: null })
+    }
+    layerOf.set(mesh, part)
   }
   if (opts.outfit) {
     // 头发不参与：发壳是独立资产、UV 不在这些图集上
     for (const { slot, mesh } of opts.outfit.wornMeshes()) {
-      if (slot !== 'hair') addTarget(mesh, slot)
+      if (slot === 'hair') continue
+      targets.push({ key: slot, layerKey: slot, mesh, mask: null })
+      layerOf.set(mesh, slot)
     }
   }
 
@@ -230,8 +314,12 @@ export function createGlazeRig(opts: {
   }
 
   // ── 注入材质：每个可刷网格一份材质（衣服在 outfitRig 里已按件克隆） ──
-  for (const { key, mesh } of targets) {
-    const ch = channelOf(key)
+  const patchedMeshes = new Set<THREE.Mesh>()
+  for (const target of targets) {
+    const { mesh, layerKey } = target
+    if (patchedMeshes.has(mesh)) continue
+    patchedMeshes.add(mesh)
+    const ch = channelOf(layerKey)
     const mat = mesh.material as THREE.MeshStandardMaterial
     if (!mat || PATCHED.has(mat)) continue
     const prev = mat.onBeforeCompile
@@ -272,6 +360,13 @@ export function createGlazeRig(opts: {
            float burnt = 1.0 - smoothstep( uFireFront - uFireEdge, uFireFront + uFireEdge, vFireY );
            diffuseColor.rgb = mix( raw, baked.rgb, burnt );`,
         )
+        // 釉面比泥胎亮：有釉的像素压粗糙度，看起来才像一层釉而不是颜料
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float glazeSheen = texture2D( uGlazeMap, vGlazeUv ).a;
+           roughnessFactor = mix( roughnessFactor, 0.18, glazeSheen );`,
+        )
         // 火线自己发光：不参与光照，直接加到自发光项上，所以房间压得再暗也看得见它在爬
         .replace(
           '#include <emissivemap_fragment>',
@@ -282,11 +377,11 @@ export function createGlazeRig(opts: {
     }
     mat.needsUpdate = true
     PATCHED.set(mat, prev)
-    ;(mesh as THREE.Mesh & { userData: { glazeKey?: string } }).userData.glazeKey = key
+    
   }
 
   const density = new Map<THREE.Mesh, number>()
-  for (const { mesh } of targets) {
+  for (const mesh of patchedMeshes) {
     try {
       const { position, uv } = flatSurface(mesh.geometry as THREE.BufferGeometry)
       density.set(mesh, uvDensityOf(uv, position, (mesh.geometry as THREE.BufferGeometry).index!.array as ArrayLike<number>))
@@ -314,8 +409,17 @@ export function createGlazeRig(opts: {
     return channelOf(key)
   }
 
-  const keyOf = (mesh: THREE.Mesh): string => {
-    return (mesh as THREE.Mesh & { userData: { glazeKey?: string } }).userData.glazeKey ?? 'body'
+  const keyOf = (mesh: THREE.Mesh): string => layerOf.get(mesh) ?? 'body'
+
+  /** 命中像素落在哪个子块上（左右手臂靠 UV 掩码区分）。 */
+  const resolveTarget = (mesh: THREE.Mesh, u: number, v: number): Target | null => {
+    const list = targets.filter((t) => t.mesh === mesh)
+    if (list.length === 0) return null
+    if (list.length === 1) return list[0]
+    const p = canvasPixelOfUv(u, v, W, H)
+    const px = Math.min(W - 1, Math.max(0, Math.floor(p.x)))
+    const py = Math.min(H - 1, Math.max(0, Math.floor(p.y)))
+    return list.find((t) => t.mask?.[py * W + px]) ?? list[0]
   }
 
   function brushAt(u: number, v: number, uvRadius: number): Brush {
@@ -334,7 +438,7 @@ export function createGlazeRig(opts: {
 
   return {
     layers: opts.layers,
-    targets: targets.map((t) => t.mesh),
+    targets: [...new Set(targets.map((t) => t.mesh))],
     beginStroke() {
       strokeSeen = new Set<number>()
     },
@@ -343,6 +447,9 @@ export function createGlazeRig(opts: {
       strokeSeen = new Set<number>()
     },
     keyOf,
+    labelAt(mesh: THREE.Mesh, u: number, v: number) {
+      return resolveTarget(mesh, u, v)?.key ?? null
+    },
     snapshot(mesh: THREE.Mesh) {
       const key = keyOf(mesh)
       const ch = channelOf(key)
@@ -354,14 +461,23 @@ export function createGlazeRig(opts: {
       ch.layer.thickness.set(snap.thickness)
       rebuild(ch)
     },
-    fill(mesh: THREE.Mesh, glazeId: number) {
-      const ch = channelOf(keyOf(mesh))
-      ch.layer.glazeIds.fill(glazeId)
-      ch.layer.thickness.fill(glazeId === BARE_ID ? 0 : 1)
+    fillAt(mesh: THREE.Mesh, u: number, v: number, glazeId: number) {
+      const target = resolveTarget(mesh, u, v)
+      if (!target) return
+      const ch = channelOf(target.layerKey)
+      const mask = target.mask
+      const ids = ch.layer.glazeIds
+      const th = ch.layer.thickness
       const raw = glazeId === BARE_ID ? null : rawById.get(glazeId)
-      // ImageData 是 RGBA 字节序；用 Uint32 视图一次填满（1M 像素一次位运算）
-      const px = raw ? (255 << 24) | (raw.b << 16) | (raw.g << 8) | raw.r : 0
-      new Uint32Array(ch.image.data.buffer).fill(px >>> 0)
+      // ImageData 是 RGBA 字节序；Uint32 视图一次写一个像素
+      const px = raw ? ((255 << 24) | (raw.b << 16) | (raw.g << 8) | raw.r) >>> 0 : 0
+      const u32 = new Uint32Array(ch.image.data.buffer)
+      for (let i = 0; i < ids.length; i++) {
+        if (mask && !mask[i]) continue
+        ids[i] = glazeId
+        th[i] = glazeId === BARE_ID ? 0 : 1
+        u32[i] = px
+      }
       ch.ctx.putImageData(ch.image, 0, 0)
       ch.texture.needsUpdate = true
     },

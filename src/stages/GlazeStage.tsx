@@ -158,7 +158,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     let mode: 'none' | 'orbit' = 'none'
     let last = { x: 0, y: 0 }
 
-    type Hit = { mesh: THREE.Mesh }
+    type Hit = { mesh: THREE.Mesh; uv: { u: number; v: number } }
 
     // 射线拾取是这里最贵的一步（蒙皮网格逐三角形求交）。命中过的网格缓存下来先测：
     // 同一块部位连续移动时只测那一块，不必每次都扫全部网格。
@@ -174,7 +174,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       if (!rig) return null
       if (lastHitMesh && lastHitMesh.visible) {
         const cached = raycaster.intersectObject(lastHitMesh, false)[0]
-        if (cached) return { mesh: lastHitMesh }
+        if (cached?.uv) return { mesh: lastHitMesh, uv: { u: cached.uv.x, v: cached.uv.y } }
       }
       const meshes = rig.targets.filter((m) => m.visible)
       if (meshes.length === 0) return null
@@ -184,7 +184,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         return null
       }
       lastHitMesh = hit.object as THREE.Mesh
-      return { mesh: lastHitMesh }
+      return { mesh: lastHitMesh, uv: { u: hit.uv!.x, v: hit.uv!.y } }
     }
 
     /** 点一下 = 把整块部位填成当前釉（露胎 = 擦回泥胎）。 */
@@ -197,7 +197,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         if (undoRef.current.length > 20) undoRef.current.shift()
         setUndoCount(undoRef.current.length)
       }
-      rig.fill(hit.mesh, toolRef.current)
+      rig.fillAt(hit.mesh, hit.uv.u, hit.uv.v, toolRef.current)
       store.setGlaze(rig.layers)
       setPainted(hasPaint(rig.layers))
     }
@@ -251,7 +251,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       const rig = rigRef.current
       if (!rig || firedRef.current || cutsceneRef.current) return
       const hit = hitAt(e.clientX, e.clientY)
-      setHoverKey(hit ? rig.keyOf(hit.mesh) : null)
+      setHoverKey(hit ? rig.labelAt(hit.mesh, hit.uv.u, hit.uv.v) : null)
     }
 
     const onMove = (e: PointerEvent) => {
@@ -527,8 +527,10 @@ function hasPaint(layers: GlazeLayers): boolean {
 }
 
 const BODY_KEYS = new Set(['head', 'body', 'arms', 'legs'])
+const SIDE_KEYS = new Set(['arms_l', 'arms_r', 'legs_l', 'legs_r'])
 
-/** 目标 key → 界面上叫它什么（身体部位走 split.part.*，衣服走 outfit.slot.*）。 */
+/** 目标 key → 界面上叫它什么（身体部位走 split.part.*，左右走 glaze.part.*，衣服走 outfit.slot.*）。 */
 function targetName(key: string): string {
+  if (SIDE_KEYS.has(key)) return t(`glaze.part.${key}`)
   return BODY_KEYS.has(key) ? t(`split.part.${key}`) : t(`outfit.slot.${key}`)
 }

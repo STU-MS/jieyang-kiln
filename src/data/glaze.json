@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "canvas": 1024,
   "maxLayers": 3,
   "thicknessShade": [1, 0.88, 0.78],
@@ -51,6 +51,27 @@
       "raw": "#4B3B2E",
       "fired": "#23211E",
       "source": "《老子出关》青牛石墨釉"
+    },
+    {
+      "id": 6,
+      "key": "amber",
+      "raw": "#C9A452",
+      "fired": "#B9822A",
+      "source": "推断：铁系黄釉，中高温氧化焰呈黄（设计文档 §2.6 二期候选）"
+    },
+    {
+      "id": 7,
+      "key": "brown",
+      "raw": "#8C5A3C",
+      "fired": "#47281A",
+      "source": "推断：铁系酱釉，厚处近黑褐（同上）"
+    },
+    {
+      "id": 8,
+      "key": "moon",
+      "raw": "#D5DCDA",
+      "fired": "#E9F0EE",
+      "source": "推断：月白釉，白中泛青（同上）"
     }
   ]
 }

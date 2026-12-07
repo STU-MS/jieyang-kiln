@@ -94,9 +94,9 @@ describe('烧制：坏数据不崩', () => {
 })
 
 describe('烧制：结果页对照表', () => {
-  it('露胎排第一，然后五种釉，生釉色和烧成色都齐全', () => {
+  it('露胎排第一，然后八种釉，生釉色和烧成色都齐全', () => {
     const list = swatches()
-    expect(list.map((s) => s.id)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(list.map((s) => s.id)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
     expect(list[0].raw).toBe('')
     for (const s of list.slice(1)) {
       expect(s.raw).toMatch(/^#[0-9a-f]{6}$/i)

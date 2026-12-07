@@ -221,9 +221,9 @@ describe('上釉：同一笔刷序列出同一张图', () => {
 })
 
 describe('釉数据表', () => {
-  it('五种釉，id 从 1 起，生釉色和烧成色都是合法色值', () => {
-    expect(GLAZES.length).toBe(5)
-    expect(GLAZES.map((g) => g.id)).toEqual([1, 2, 3, 4, 5])
+  it('八种釉，id 从 1 起连续，生釉色和烧成色都是合法色值', () => {
+    expect(GLAZES.length).toBe(8)
+    expect(GLAZES.map((g) => g.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
     for (const g of GLAZES) {
       expect(g.raw).toMatch(/^#[0-9a-f]{6}$/i)
       expect(g.fired).toMatch(/^#[0-9a-f]{6}$/i)
