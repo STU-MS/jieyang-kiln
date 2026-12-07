@@ -120,6 +120,7 @@
   "glaze.clear": "全部擦掉",
   "glaze.clear.confirm": "把整块坯的釉全部擦掉？",
   "glaze.fire": "入窑",
+  "glaze.firing": "窑火起来了，等它烧完。",
   "glaze.result.title": "开窑",
   "glaze.result.hint": "你刷的是生釉色，烧出来是这样。",
   "glaze.result.keep": "再看看",

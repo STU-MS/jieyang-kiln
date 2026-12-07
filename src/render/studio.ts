@@ -11,6 +11,15 @@ export interface Studio {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly room: THREE.Group
+  /**
+   * 三点布光句柄（烧制过场要压暗房间，只留火光）。
+   * 强度由过场临时接管，过场结束必须恢复到调用前的值——见 fireCutscene 的 dispose。
+   */
+  readonly lights: {
+    readonly key: THREE.DirectionalLight
+    readonly fill: THREE.DirectionalLight
+    readonly hemi: THREE.HemisphereLight
+  }
   /** 中央木桌台面中心（世界坐标），道具放这里 */
   readonly tableTop: THREE.Vector3
   /** 每帧回调（在 render 之前），参数是本帧秒数 */
@@ -116,6 +125,7 @@ export async function createStudio(): Promise<Studio> {
     scene,
     camera,
     room,
+    lights: { key, fill, hemi },
     tableTop: TABLE_TOP.clone(),
     frame: null,
     // StudioScene 拿到 renderer 后会覆盖成真正实现

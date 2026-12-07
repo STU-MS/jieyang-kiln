@@ -698,3 +698,39 @@ button:disabled {
 .result-swatches .name {
   color: var(--ink);
 }
+
+/*
+ * ⑦ 烧制过场的两层遮罩（设计文档 §2.7）。
+ * 光靠 Three.js 布光做不出「窑膛」：房间可以压暗、火光可以点，但画面四角必须收黑、
+ * 开窑的白光要盖住换色那一帧。两层都是常驻 DOM，透明度由过场逐帧写 style.opacity。
+ */
+.fire-shade,
+.fire-open {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 40;
+}
+
+/* 暗角：中心留一点，外圈压到几乎全黑 */
+.fire-shade {
+  background: radial-gradient(
+    circle at 52% 64%,
+    rgba(0, 0, 0, 0.28) 0%,
+    rgba(0, 0, 0, 0.62) 34%,
+    rgba(0, 0, 0, 0.92) 62%,
+    rgba(0, 0, 0, 1) 88%
+  );
+}
+
+/* 开窑：一束从画面上方斜进来的暖白光。光心要收得够紧，散太开会把成品盖掉 */
+.fire-open {
+  background: radial-gradient(
+    circle at 30% -6%,
+    rgba(255, 249, 238, 0.98) 0%,
+    rgba(255, 246, 230, 0.5) 16%,
+    rgba(255, 242, 222, 0.12) 36%,
+    rgba(255, 240, 220, 0) 58%
+  );
+}

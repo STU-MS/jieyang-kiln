@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "durationMs": 3400,
+  "beats": {
+    "dim": 0.06,
+    "ignite": 0.2,
+    "climb": 0.62,
+    "openStart": 0.8
+  },
+  "comment": "节拍是过场进度的归一值（0–1），不是秒：dim 之前压暗、dim→ignite 点火、ignite→climb 火线从脚爬到头顶、climb→openStart 火光熄灭（屏息黑场）、openStart→1 开窑白光。秒数只由 durationMs 决定。 fire.offset 是火光相对「坯体最低点」的偏移（x 朝镜头、y 朝上、z 朝画面右），不是世界坐标。 front.glow 是火线自身的发光：色值 × strength 直接加到自发光项，烧成判定不变。",
+  "dimAmbient": 0.2,
+  "fire": {
+    "color": "#FF6A18",
+    "intensity": 0.9,
+    "offset": {
+      "x": 1.0,
+      "y": 0.55,
+      "z": 0.3
+    },
+    "flicker": 0.14,
+    "flickerHz": 5.7
+  },
+  "front": {
+    "power": 1.7,
+    "edge": 0.05,
+    "overshoot": 0.12,
+    "glow": {
+      "color": "#FF8A3C",
+      "strength": 1.2,
+      "width": 2.2
+    }
+  },
+  "open": {
+    "color": "#FFF4E2",
+    "opacity": 0.55,
+    "peakAt": 0.55
+  },
+  "cameraPush": 0.03,
+  "smoke": {
+    "count": 18,
+    "lifeMs": 900,
+    "rise": 0.55,
+    "spread": 0.16,
+    "size": 0.13,
+    "color": "#E9DFCE",
+    "opacity": 0.42
+  },
+  "source": "过场数值无文化来源，全为表现推断：火线按世界高度推进、火光掩护色变、开窑白光。文化边界见 docs/揭阳陶塑_文化真相.md §2.3——揭阳窑型无一手来源，所以画面不出现窑体，只用光暗示。"
+}

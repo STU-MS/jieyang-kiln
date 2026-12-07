@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import fireData from '../data/fire.json'
 import type { GlazeLayer, GlazeLayers } from '../game/types'
 import { parseHex } from '../sim/color'
 import { fire } from '../sim/fire'
@@ -47,6 +48,14 @@ export interface GlazeRig {
   beginOn(mesh: THREE.Mesh): void
   setCursor(mesh: THREE.Mesh, point: THREE.Vector3, normal: THREE.Vector3, uvRadius: number): void
   hideCursor(): void
+  /**
+   * ⑦ 烧制过场的起点：先把成品贴图烧好（不切换显示），火线放到坯体下方。
+   * 过场期间由 setFireFront 逐帧推进，火线以下的像素已经是烧成色。
+   */
+  beginFiring(): void
+  /** 火线的世界高度（米）：低于它的像素显示烧成色，高于它的仍是生釉色。 */
+  setFireFront(y: number): void
+  /** 直接切终态（减少动态效果 / 不开过场）：整尊一次性烧成。 */
   setFired(on: boolean): void
   dispose(): void
 }
@@ -82,6 +91,8 @@ interface Channel {
   readonly image: ImageData
   readonly texture: THREE.CanvasTexture
   readonly uniform: THREE.IUniform<THREE.Texture>
+  /** 成品贴图（懒烧）：过场开始才生成，之前指向生釉贴图占位 */
+  readonly firedUniform: THREE.IUniform<THREE.Texture>
   fired: THREE.CanvasTexture | null
 }
 
@@ -94,6 +105,18 @@ export function createGlazeRig(opts: {
   const rawById = new Map<number, { r: number; g: number; b: number }>(GLAZES.map((g) => [g.id, parseHex(g.raw)]))
   const channels = new Map<string, Channel>()
   const targets: Array<{ key: string; mesh: THREE.Mesh }> = []
+
+  // 火线：所有目标共用同一份 uniform 对象，改一处全跟着走。
+  // 默认在坯体下方 1000 m，等价于「一个像素都不算烧成」，与注入前行为一致。
+  const UNSET_FRONT = -1000
+  const FIRE_EDGE: number = fireData.front.edge
+  const fireFront: THREE.IUniform<number> = { value: UNSET_FRONT }
+  const fireEdge: THREE.IUniform<number> = { value: FIRE_EDGE }
+  // 火线要自己发光：只靠换颜色的话，在火光把色相搅乱的那几秒里根本看不出有一条线在爬
+  const fireGlow: THREE.IUniform<THREE.Color> = {
+    value: new THREE.Color(fireData.front.glow.color).multiplyScalar(fireData.front.glow.strength),
+  }
+  const fireGlowWidth: THREE.IUniform<number> = { value: fireData.front.glow.width }
 
   const addTarget = (mesh: THREE.Mesh, key: string) => {
     targets.push({ key, mesh })
@@ -124,7 +147,17 @@ export function createGlazeRig(opts: {
     texture.minFilter = THREE.LinearFilter
     texture.magFilter = THREE.LinearFilter
     texture.generateMipmaps = false
-    const ch: Channel = { key, layer, canvas, ctx, image, texture, uniform: { value: texture }, fired: null }
+    const ch: Channel = {
+      key,
+      layer,
+      canvas,
+      ctx,
+      image,
+      texture,
+      uniform: { value: texture },
+      firedUniform: { value: texture },
+      fired: null,
+    }
     channels.set(key, ch)
     // 记回保存用的 map：懒创建的目标也要能被 hasPaint / setGlaze 看见
     opts.layers[key] = layer
@@ -165,6 +198,27 @@ export function createGlazeRig(opts: {
     flush(ch, 0, 0, ch.layer.width - 1, ch.layer.height - 1)
   }
 
+  /**
+   * 懒烧：成品贴图在「入窑」那一刻才生成。`fire()` 是纯函数，所以成品不用落盘。
+   * 烧好像素写进一张独立画布，与生釉贴图并存——过场要逐帧在两者之间插值。
+   */
+  function bakeFired(): void {
+    for (const ch of channels.values()) {
+      if (!ch.fired) {
+        const baked = fire(ch.layer)
+        const c = document.createElement('canvas')
+        c.width = baked.width
+        c.height = baked.height
+        c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(baked.rgba), baked.width, baked.height), 0, 0)
+        ch.fired = new THREE.CanvasTexture(c)
+        ch.fired.colorSpace = THREE.SRGBColorSpace
+        ch.fired.minFilter = THREE.LinearFilter
+        ch.fired.generateMipmaps = false
+      }
+      ch.firedUniform.value = ch.fired
+    }
+  }
+
   // ── 注入材质：每个可刷网格一份材质（衣服在 outfitRig 里已按件克隆） ──
   for (const { key, mesh } of targets) {
     const ch = channelOf(key)
@@ -174,16 +228,46 @@ export function createGlazeRig(opts: {
     mat.onBeforeCompile = (shader, renderer) => {
       prev?.call(mat, shader, renderer)
       shader.uniforms.uGlazeMap = ch.uniform
+      shader.uniforms.uFiredMap = ch.firedUniform
+      shader.uniforms.uFireFront = fireFront
+      shader.uniforms.uFireEdge = fireEdge
+      shader.uniforms.uFireGlow = fireGlow
+      shader.uniforms.uFireGlowWidth = fireGlowWidth
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vGlazeUv;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vGlazeUv;\nvarying float vFireY;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvGlazeUv = uv;')
+        // 火线按世界高度推进：蒙皮 / morph 之后才是身体真正的世界高度，
+        // 所以必须取 project_vertex 之前的 transformed（此时已被 skinning_vertex 改写过）。
+        .replace('#include <project_vertex>', 'vFireY = ( modelMatrix * vec4( transformed, 1.0 ) ).y;\n#include <project_vertex>')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uGlazeMap;\nvarying vec2 vGlazeUv;')
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uGlazeMap;
+           uniform sampler2D uFiredMap;
+           uniform float uFireFront;
+           uniform float uFireEdge;
+           uniform vec3 uFireGlow;
+           uniform float uFireGlowWidth;
+           varying vec2 vGlazeUv;
+           varying float vFireY;`,
+        )
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
            vec4 glaze = texture2D( uGlazeMap, vGlazeUv );
-           diffuseColor.rgb = mix( diffuseColor.rgb, glaze.rgb, glaze.a );`,
+           vec4 baked = texture2D( uFiredMap, vGlazeUv );
+           vec3 raw = mix( diffuseColor.rgb, glaze.rgb, glaze.a );
+           // 火线以下 = 已烧成；过火的一瞬间用 edge 做一段过渡，避免锯齿边
+           float burnt = 1.0 - smoothstep( uFireFront - uFireEdge, uFireFront + uFireEdge, vFireY );
+           diffuseColor.rgb = mix( raw, baked.rgb, burnt );`,
+        )
+        // 火线自己发光：不参与光照，直接加到自发光项上，所以房间压得再暗也看得见它在爬
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           float fireBand = ( vFireY - uFireFront ) / max( uFireEdge * uFireGlowWidth, 1e-4 );
+           totalEmissiveRadiance += uFireGlow * exp( -fireBand * fireBand );`,
         )
     }
     mat.needsUpdate = true
@@ -296,24 +380,20 @@ export function createGlazeRig(opts: {
     hideCursor() {
       ring.visible = false
     },
+    beginFiring() {
+      bakeFired()
+      fireFront.value = UNSET_FRONT
+    },
+    setFireFront(y) {
+      fireFront.value = y
+    },
     setFired(on) {
-      for (const ch of channels.values()) {
-        if (on) {
-          if (!ch.fired) {
-            const baked = fire(ch.layer)
-            const c = document.createElement('canvas')
-            c.width = baked.width
-            c.height = baked.height
-            c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(baked.rgba), baked.width, baked.height), 0, 0)
-            ch.fired = new THREE.CanvasTexture(c)
-            ch.fired.colorSpace = THREE.SRGBColorSpace
-            ch.fired.minFilter = THREE.LinearFilter
-            ch.fired.generateMipmaps = false
-          }
-          ch.uniform.value = ch.fired
-        } else {
-          ch.uniform.value = ch.texture
-        }
+      if (on) {
+        bakeFired()
+        // 火线推到头以上：整尊一次性烧成（减少动态效果时直给终态）
+        fireFront.value = 1e6
+      } else {
+        fireFront.value = UNSET_FRONT
       }
       if (on) ring.visible = false
     },

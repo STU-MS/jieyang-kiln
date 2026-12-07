@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { f, t } from '../content/text'
 import { store, useSession } from '../game/session'
 import type { GlazeLayers } from '../game/types'
+import { playFiring, type FiringCutscene } from '../render/fireCutscene'
 import { brushDefault, brushUvRadius } from '../render/glazeSurface'
 import { createGlazeRig, type GlazeRig } from '../render/glazeRig'
 import { createOutfitRig, type OutfitRig } from '../render/outfitRig'
@@ -22,6 +23,9 @@ import { PARTS } from '../sim/split'
  *
  * 一张画布刷全身：身体四块与衣服共用同一套 MakeHuman UV（见 glazeRig 注释），
  * 所以刷在袍子上的釉，开窑时身体与衣服一起变色。
+ *
+ * 入窑不是一个瞬间：⑦ 烧制过场（3.4 秒）把「生釉色 → 烧成色」的切换藏在火光底下，
+ * 火线从脚爬到头顶，火光灭了再开窑。成品色仍然是 `fire()` 算出来的，过场不参与计算。
  */
 export function GlazeStage({ onBack }: { onBack: () => void }) {
   const { session, canSave, discarded } = useSession()
@@ -30,6 +34,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [fired, setFired] = useState(false)
+  const [firing, setFiring] = useState(false)
   const [painted, setPainted] = useState(false)
   const [showResult, setShowResult] = useState(false)
 
@@ -38,6 +43,12 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   const toolRef = useRef(tool)
   const sizeRef = useRef(size)
   const firedRef = useRef(fired)
+  /** 过场句柄：只活一次，开场建、收尾（或卸载）销毁 */
+  const cutsceneRef = useRef<FiringCutscene | null>(null)
+  /** 过场的启动器：需要 studio / 整身 / 釉层，只有 useStudio 的闭包里拿得到 */
+  const startRef = useRef<(() => boolean) | null>(null)
+  const shadeRef = useRef<HTMLDivElement>(null)
+  const openRef = useRef<HTMLDivElement>(null)
 
   toolRef.current = tool
   sizeRef.current = size
@@ -92,6 +103,28 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       })
 
     studio.setSideInset(window.innerWidth >= 700 ? 300 : 0)
+
+    // 启动器：入窑时拿当前整身的上下界当火线行程。已有一场在跑就不重开。
+    startRef.current = () => {
+      const rig = rigRef.current
+      const frame = parts.figureFrame()
+      if (!rig || !frame || cutsceneRef.current) return false
+      setFiring(true)
+      cutsceneRef.current = playFiring({
+        studio,
+        rig,
+        anchor: { center: frame.center, foot: frame.foot, head: frame.head },
+        overlays: { shade: shadeRef.current, open: openRef.current },
+        onDone: () => {
+          cutsceneRef.current = null
+          rig.setFired(true)
+          setFiring(false)
+          setFired(true)
+          setShowResult(true)
+        },
+      })
+      return true
+    }
 
     const canvas = studio.canvas
     const raycaster = new THREE.Raycaster()
@@ -158,7 +191,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         return
       }
       if (e.button !== 0) return
-      if (firedRef.current) return
+      if (firedRef.current || cutsceneRef.current) return
       const hit = hitAt(e.clientX, e.clientY)
       if (!hit || !rigRef.current) {
         // 鼠标左键点空 = 不动作；触屏没有右键，单指拖空白当转视角
@@ -233,6 +266,10 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
 
     return () => {
       disposed = true
+      // 过场没播完就离开：停掉 rAF、还回灯光强度、释放火灯与烟
+      cutsceneRef.current?.dispose()
+      cutsceneRef.current = null
+      startRef.current = null
       canvas?.removeEventListener('pointerdown', onDown)
       canvas?.removeEventListener('pointermove', onMove)
       canvas?.removeEventListener('pointerup', onUp)
@@ -255,8 +292,15 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     const rig = rigRef.current
     if (!rig) return
     store.setGlaze(rig.layers)
-    rig.setFired(true)
     rig.hideCursor()
+    if (fired) {
+      setShowResult(true)
+      return
+    }
+    // 系统设了「减少动态效果」就不过场：过场是表现，不能挡住成品
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (!reduced && startRef.current?.()) return
+    rig.setFired(true)
     setFired(true)
     setShowResult(true)
   }
@@ -278,9 +322,9 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       <div className="stage">
         <div className="stage-head">
           <h1>{t('glaze.title')}</h1>
-          <p className="hint">{failed ? t('glaze.failed') : ready ? t('glaze.hint') : t('glaze.loading')}</p>
+          <p className="hint">{failed ? t('glaze.failed') : !ready ? t('glaze.loading') : firing ? t('glaze.firing') : t('glaze.hint')}</p>
           <div className="stage-actions">
-            <button type="button" className="ghost" onClick={onBack} disabled={fired}>
+            <button type="button" className="ghost" onClick={onBack} disabled={fired || firing}>
               {t('glaze.back')}
             </button>
           </div>
@@ -297,7 +341,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
               role="radio"
               aria-checked={tool === g.id}
               className={`glaze-jar${tool === g.id ? ' is-on' : ''}`}
-              disabled={!ready || fired}
+              disabled={!ready || fired || firing}
               onClick={() => setTool(g.id)}
             >
               <i className="jar-chip" style={{ background: g.raw }} aria-hidden="true" />
@@ -309,7 +353,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
             role="radio"
             aria-checked={tool === BARE_ID}
             className={`glaze-jar${tool === BARE_ID ? ' is-on' : ''}`}
-            disabled={!ready || fired}
+            disabled={!ready || fired || firing}
             onClick={() => setTool(BARE_ID)}
           >
             <i className="jar-chip is-bare" aria-hidden="true" />
@@ -325,7 +369,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
             max={1}
             step={0.01}
             value={size}
-            disabled={!ready || fired}
+            disabled={!ready || fired || firing}
             aria-label={t('glaze.brush')}
             onChange={(e) => setSize(Number(e.target.value))}
           />
@@ -334,12 +378,12 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         <p className="glaze-tip">{f('glaze.tip', { n: MAX_LAYERS })}</p>
 
         <div className="actions">
-          <button type="button" className="ghost" disabled={!ready || fired || !painted} onClick={clearAll}>
+          <button type="button" className="ghost" disabled={!ready || fired || firing || !painted} onClick={clearAll}>
             {t('glaze.clear')}
           </button>
           <button
             type="button"
-            disabled={!ready || !painted || (fired && showResult)}
+            disabled={!ready || firing || !painted || (fired && showResult)}
             onClick={() => {
               if (fired) setShowResult(true)
               else fireNow()
@@ -377,6 +421,13 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
           </div>
         </section>
       )}
+
+      {/*
+        烧制过场的两层遮罩：常驻 DOM，不随 firing 挂载 / 卸载。
+        过场每帧直接写 style.opacity（不走 React state），60 帧不重建节点也不触发重渲染。
+      */}
+      <div className="fire-shade" ref={shadeRef} aria-hidden="true" />
+      <div className="fire-open" ref={openRef} aria-hidden="true" />
     </>
   )
 }

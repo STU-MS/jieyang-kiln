@@ -129,8 +129,8 @@ export interface PartRig {
   assemble(p: number): void
   /** 直接显示整身终态（读档重进 / 动画收尾） */
   showFigure(): void
-  /** 整身包围盒的中心与半径（世界坐标）：镜头取景用 */
-  figureFrame(): { center: THREE.Vector3; radius: number } | null
+  /** 整身包围盒的中心与半径（世界坐标）：镜头取景用；foot / head 是真实最低点与最高点 */
+  figureFrame(): { center: THREE.Vector3; radius: number; foot: number; head: number } | null
   /**
    * ③ 姿势：设目标预设，从当前姿态补帧过去（时长数据表 pose.json）。
    * 重复设同一预设不重启。贴桌高度随姿势插值（坐 / 跪的最低点不是脚底）。
@@ -783,7 +783,13 @@ export function createPartRig(opts: { tableTop: THREE.Vector3 }): PartRig {
         any = true
       }
       if (!any) return null
-      return { center: box.getCenter(new THREE.Vector3()), radius: box.getSize(new THREE.Vector3()).length() / 2 }
+      return {
+        center: box.getCenter(new THREE.Vector3()),
+        radius: box.getSize(new THREE.Vector3()).length() / 2,
+        // 烧制过场的火线按真实身高推进：用半径代替半高会让火在桌面以下就开始走
+        foot: box.min.y,
+        head: box.max.y,
+      }
     },
     setPoseTarget(preset) {
       const name = preset ?? 'stand'
