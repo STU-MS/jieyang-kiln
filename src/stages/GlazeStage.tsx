@@ -4,14 +4,13 @@ import { f, t } from '../content/text'
 import { store, useSession } from '../game/session'
 import type { GlazeLayers } from '../game/types'
 import { playFiring, type FiringCutscene } from '../render/fireCutscene'
-import { brushDefault, brushUvRadius } from '../render/glazeSurface'
 import { createGlazeRig, type GlazeRig } from '../render/glazeRig'
 import { createOutfitRig, type OutfitRig } from '../render/outfitRig'
 import { acquirePartRig } from '../render/partStore'
 import { useStudio } from '../render/StudioScene'
 import type { Studio } from '../render/studio'
 import { swatches } from '../sim/fire'
-import { BARE_ID, GLAZES, GLAZE_CANVAS, MAX_LAYERS, isEmpty } from '../sim/glaze'
+import { BARE_ID, GLAZES, GLAZE_CANVAS, isEmpty } from '../sim/glaze'
 import { poseOf } from '../sim/pose'
 import { morphWeights } from '../sim/shape'
 import { PARTS } from '../sim/split'
@@ -31,13 +30,14 @@ import { PARTS } from '../sim/split'
 export function GlazeStage({ onBack }: { onBack: () => void }) {
   const { session, canSave, discarded } = useSession()
   const [tool, setTool] = useState<number>(GLAZES[0]?.id ?? 1)
-  const [size, setSize] = useState<number>(() => brushDefault())
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [fired, setFired] = useState(false)
   const [firing, setFiring] = useState(false)
   const [painted, setPainted] = useState(false)
   const [showResult, setShowResult] = useState(false)
+  /** 鼠标下是哪一块（用来提示「点一下给「头」上色」） */
+  const [hoverKey, setHoverKey] = useState<string | null>(null)
   /** 调试用：URL 带 ?fps 时显示帧率，方便判断刷釉卡在哪 */
   const [showFps] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('fps'))
   const [fps, setFps] = useState(0)
@@ -46,7 +46,6 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   const outfitRef = useRef<OutfitRig | null>(null)
   const studioRef = useRef<Studio | null>(null)
   const toolRef = useRef(tool)
-  const sizeRef = useRef(size)
   const firedRef = useRef(fired)
   /** 撤销栈：每笔开始前拍一张当前釉层的快照（只拷那一张图的两个字节数组） */
   const undoRef = useRef<Array<{ key: string; ids: Uint8Array; thickness: Uint8Array }>>([])
@@ -59,13 +58,12 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   const openRef = useRef<HTMLDivElement>(null)
 
   toolRef.current = tool
-  sizeRef.current = size
   firedRef.current = fired
 
   useEffect(() => {
     if (!ready) return
     rigRef.current?.hideCursor()
-  }, [tool, size, ready])
+  }, [tool, ready])
 
   // ?fps：半秒统计一次帧率
   useEffect(() => {
@@ -157,14 +155,13 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     const canvas = studio.canvas
     const raycaster = new THREE.Raycaster()
     const ndc = new THREE.Vector2()
-    let mode: 'none' | 'paint' | 'orbit' = 'none'
+    let mode: 'none' | 'orbit' = 'none'
     let last = { x: 0, y: 0 }
-    let lastUv: { u: number; v: number } | null = null
 
-    type Hit = { mesh: THREE.Mesh; point: THREE.Vector3; normal: THREE.Vector3; uv: { u: number; v: number } }
+    type Hit = { mesh: THREE.Mesh }
 
     // 射线拾取是这里最贵的一步（蒙皮网格逐三角形求交）。命中过的网格缓存下来先测：
-    // 连续刷同一块布料时只测那一块，不必每次都扫全部网格。
+    // 同一块部位连续移动时只测那一块，不必每次都扫全部网格。
     let lastHitMesh: THREE.Mesh | null = null
 
     const hitAt = (clientX: number, clientY: number): Hit | null => {
@@ -177,51 +174,30 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       if (!rig) return null
       if (lastHitMesh && lastHitMesh.visible) {
         const cached = raycaster.intersectObject(lastHitMesh, false)[0]
-        if (cached?.uv) {
-          return {
-            mesh: lastHitMesh,
-            point: cached.point.clone(),
-            normal: cached.face ? cached.face.normal.clone().transformDirection(lastHitMesh.matrixWorld) : new THREE.Vector3(0, 1, 0),
-            uv: { u: cached.uv.x, v: cached.uv.y },
-          }
-        }
+        if (cached) return { mesh: lastHitMesh }
       }
       const meshes = rig.targets.filter((m) => m.visible)
       if (meshes.length === 0) return null
       const hit = raycaster.intersectObjects(meshes, false)[0]
-      if (!hit || !hit.uv) {
+      if (!hit) {
         lastHitMesh = null
         return null
       }
       lastHitMesh = hit.object as THREE.Mesh
-      return {
-        mesh: hit.object as THREE.Mesh,
-        point: hit.point.clone(),
-        normal: hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0),
-        uv: { u: hit.uv.x, v: hit.uv.y },
+      return { mesh: lastHitMesh }
+    }
+
+    /** 点一下 = 把整块部位填成当前釉（露胎 = 擦回泥胎）。 */
+    const fillAt = (hit: Hit) => {
+      const rig = rigRef.current
+      if (!rig) return
+      const snap = rig.snapshot(hit.mesh)
+      if (snap) {
+        undoRef.current.push(snap)
+        if (undoRef.current.length > 20) undoRef.current.shift()
+        setUndoCount(undoRef.current.length)
       }
-    }
-
-    const applyTool = (hit: Hit) => {
-      const rig = rigRef.current
-      if (!rig) return
-      const radius = brushUvRadius(sizeRef.current)
-      if (toolRef.current === BARE_ID) rig.eraseDot(hit.uv.u, hit.uv.v, radius)
-      else rig.paintDot(hit.uv.u, hit.uv.v, toolRef.current, radius)
-    }
-
-    const extend = (hit: Hit) => {
-      const rig = rigRef.current
-      if (!rig || !lastUv) return
-      const radius = brushUvRadius(sizeRef.current)
-      if (toolRef.current === BARE_ID) rig.eraseLine(lastUv, hit.uv, radius)
-      else rig.paintLine(lastUv, hit.uv, toolRef.current, radius)
-      lastUv = hit.uv
-    }
-
-    const commit = () => {
-      const rig = rigRef.current
-      if (!rig) return
+      rig.fill(hit.mesh, toolRef.current)
       store.setGlaze(rig.layers)
       setPainted(hasPaint(rig.layers))
     }
@@ -248,17 +224,8 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         }
         return
       }
-      mode = 'paint'
-      lastUv = hit.uv
-      // 落笔前拍快照：撤销（Ctrl+Z / 撤销按钮）回到这一笔之前
-      const snap = rigRef.current.snapshot(hit.mesh)
-      if (snap) {
-        undoRef.current.push(snap)
-        if (undoRef.current.length > 8) undoRef.current.shift()
-        setUndoCount(undoRef.current.length)
-      }
-      rigRef.current.beginOn(hit.mesh)
-      applyTool(hit)
+      mode = 'none'
+      fillAt(hit)
     }
 
     // 指针事件按 rAF 合并：一帧最多拾取一次、最多落一笔。不合并的话每个 pointermove
@@ -266,7 +233,6 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     let pendingMove: PointerEvent | null = null
     let moveFrame = 0
     let lastHoverAt = 0
-    let lastPaintAt = 0
 
     const handleMove = (e: PointerEvent) => {
       if (mode !== 'none' && e.buttons === 0) {
@@ -278,25 +244,14 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         last = { x: e.clientX, y: e.clientY }
         return
       }
-      if (mode === 'paint') {
-        // 落笔限到 ~30Hz：每一笔都要重传一次釉层贴图，60Hz 会把带宽吃满。
-        // 笔迹仍然连续——paintLine 会从上一笔的 UV 补间过来。
-        const now = performance.now()
-        if (now - lastPaintAt < 33) return
-        lastPaintAt = now
-        const hit = hitAt(e.clientX, e.clientY)
-        if (hit) extend(hit)
-        return
-      }
-      // 悬停只更新光标：限到 ~25Hz，够跟手，又不跟刷釉抢射线预算
+      // 悬停：只更新「鼠标下是哪一块」，限到 ~25Hz，不跟点击抢射线预算
       const now = performance.now()
       if (now - lastHoverAt < 40) return
       lastHoverAt = now
       const rig = rigRef.current
-      if (!rig || firedRef.current) return
+      if (!rig || firedRef.current || cutsceneRef.current) return
       const hit = hitAt(e.clientX, e.clientY)
-      if (hit) rig.setCursor(hit.mesh, hit.point, hit.normal, brushUvRadius(sizeRef.current))
-      else rig.hideCursor()
+      setHoverKey(hit ? rig.keyOf(hit.mesh) : null)
     }
 
     const onMove = (e: PointerEvent) => {
@@ -311,12 +266,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     }
 
     const onUp = (e?: PointerEvent) => {
-      if (mode === 'paint') {
-        rigRef.current?.endStroke()
-        commit()
-      }
       mode = 'none'
-      lastUv = null
       pendingMove = null
       if (e) {
         try {
@@ -328,7 +278,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     }
 
     const onLeave = () => {
-      if (mode === 'none') rigRef.current?.hideCursor()
+      if (mode === 'none') setHoverKey(null)
     }
 
     const onWheel = (e: WheelEvent) => {
@@ -502,23 +452,9 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
           </button>
         </div>
 
-        <label className="glaze-brush">
-          <span>
-            {t('glaze.brush')} · {Math.round(brushUvRadius(size) * GLAZE_CANVAS)} px
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={size}
-            disabled={!ready || fired || firing}
-            aria-label={t('glaze.brush')}
-            onChange={(e) => setSize(Number(e.target.value))}
-          />
-        </label>
-
-        <p className="glaze-tip">{f('glaze.tip', { n: MAX_LAYERS })}</p>
+        <p className="glaze-tip">
+          {hoverKey ? f('glaze.hover', { name: targetName(hoverKey) }) : t('glaze.tip')}
+        </p>
         {ready && !painted && !fired && <p className="glaze-tip">{t('glaze.fire.locked')}</p>}
 
         <div className="actions">
@@ -588,4 +524,11 @@ function restoreLayers(saved: GlazeLayers | undefined): GlazeLayers {
 /** 这一局有没有刷过釉（任何一张图非空）。 */
 function hasPaint(layers: GlazeLayers): boolean {
   return Object.values(layers).some((layer) => !isEmpty(layer))
+}
+
+const BODY_KEYS = new Set(['head', 'body', 'arms', 'legs'])
+
+/** 目标 key → 界面上叫它什么（身体部位走 split.part.*，衣服走 outfit.slot.*）。 */
+function targetName(key: string): string {
+  return BODY_KEYS.has(key) ? t(`split.part.${key}`) : t(`outfit.slot.${key}`)
 }

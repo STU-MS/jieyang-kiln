@@ -52,6 +52,8 @@ export interface GlazeRig {
   snapshot(mesh: THREE.Mesh): { key: string; ids: Uint8Array; thickness: Uint8Array } | null
   /** 撤销：把快照写回去并重绘 */
   restore(snapshot: { key: string; ids: Uint8Array; thickness: Uint8Array }): void
+  /** 油漆桶：把整块部位填成一种釉（BARE_ID = 擦回露胎） */
+  fill(mesh: THREE.Mesh, glazeId: number): void
   setCursor(mesh: THREE.Mesh, point: THREE.Vector3, normal: THREE.Vector3, uvRadius: number): void
   hideCursor(): void
   /**
@@ -127,9 +129,11 @@ export function createGlazeRig(opts: {
   const addTarget = (mesh: THREE.Mesh, key: string) => {
     targets.push({ key, mesh })
   }
+  // 每个部位单独一张图：点击填充是按部位整块上色，不能再让四块身体共用一张
+  // （共用的话刷头会把身子一起染了，分界线就没了）
   for (const part of ['head', 'body', 'arms', 'legs'] as const) {
     const mesh = opts.parts.figurePart(part)
-    if (mesh) addTarget(mesh, 'body')
+    if (mesh) addTarget(mesh, part)
   }
   if (opts.outfit) {
     // 头发不参与：发壳是独立资产、UV 不在这些图集上
@@ -349,6 +353,17 @@ export function createGlazeRig(opts: {
       ch.layer.glazeIds.set(snap.ids)
       ch.layer.thickness.set(snap.thickness)
       rebuild(ch)
+    },
+    fill(mesh: THREE.Mesh, glazeId: number) {
+      const ch = channelOf(keyOf(mesh))
+      ch.layer.glazeIds.fill(glazeId)
+      ch.layer.thickness.fill(glazeId === BARE_ID ? 0 : 1)
+      const raw = glazeId === BARE_ID ? null : rawById.get(glazeId)
+      // ImageData 是 RGBA 字节序；用 Uint32 视图一次填满（1M 像素一次位运算）
+      const px = raw ? (255 << 24) | (raw.b << 16) | (raw.g << 8) | raw.r : 0
+      new Uint32Array(ch.image.data.buffer).fill(px >>> 0)
+      ch.ctx.putImageData(ch.image, 0, 0)
+      ch.texture.needsUpdate = true
     },
     endStroke() {
       strokeSeen = null
