@@ -46,6 +46,12 @@ export interface GlazeRig {
   clear(): void
   /** 当前笔刷落在哪个目标上：拖拽跨目标时切图 */
   beginOn(mesh: THREE.Mesh): void
+  /** 某个网格对应的釉层目标 key（'body' / 'top' / …） */
+  keyOf(mesh: THREE.Mesh): string
+  /** 落笔前拍一张快照，供撤销用（只拷这一张图的字节） */
+  snapshot(mesh: THREE.Mesh): { key: string; ids: Uint8Array; thickness: Uint8Array } | null
+  /** 撤销：把快照写回去并重绘 */
+  restore(snapshot: { key: string; ids: Uint8Array; thickness: Uint8Array }): void
   setCursor(mesh: THREE.Mesh, point: THREE.Vector3, normal: THREE.Vector3, uvRadius: number): void
   hideCursor(): void
   /**
@@ -300,8 +306,12 @@ export function createGlazeRig(opts: {
   let active: Channel | null = null
 
   const channelFor = (mesh: THREE.Mesh): Channel => {
-    const key = (mesh as THREE.Mesh & { userData: { glazeKey?: string } }).userData.glazeKey
-    return key ? channelOf(key) : channelOf('body')
+    const key = keyOf(mesh)
+    return channelOf(key)
+  }
+
+  const keyOf = (mesh: THREE.Mesh): string => {
+    return (mesh as THREE.Mesh & { userData: { glazeKey?: string } }).userData.glazeKey ?? 'body'
   }
 
   function brushAt(u: number, v: number, uvRadius: number): Brush {
@@ -327,6 +337,18 @@ export function createGlazeRig(opts: {
     beginOn(mesh: THREE.Mesh) {
       active = channelFor(mesh)
       strokeSeen = new Set<number>()
+    },
+    keyOf,
+    snapshot(mesh: THREE.Mesh) {
+      const key = keyOf(mesh)
+      const ch = channelOf(key)
+      return { key, ids: ch.layer.glazeIds.slice(), thickness: ch.layer.thickness.slice() }
+    },
+    restore(snap) {
+      const ch = channelOf(snap.key)
+      ch.layer.glazeIds.set(snap.ids)
+      ch.layer.thickness.set(snap.thickness)
+      rebuild(ch)
     },
     endStroke() {
       strokeSeen = null

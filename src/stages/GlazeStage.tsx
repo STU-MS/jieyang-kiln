@@ -9,6 +9,7 @@ import { createGlazeRig, type GlazeRig } from '../render/glazeRig'
 import { createOutfitRig, type OutfitRig } from '../render/outfitRig'
 import { acquirePartRig } from '../render/partStore'
 import { useStudio } from '../render/StudioScene'
+import type { Studio } from '../render/studio'
 import { swatches } from '../sim/fire'
 import { BARE_ID, GLAZES, GLAZE_CANVAS, MAX_LAYERS, isEmpty } from '../sim/glaze'
 import { poseOf } from '../sim/pose'
@@ -40,9 +41,13 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
 
   const rigRef = useRef<GlazeRig | null>(null)
   const outfitRef = useRef<OutfitRig | null>(null)
+  const studioRef = useRef<Studio | null>(null)
   const toolRef = useRef(tool)
   const sizeRef = useRef(size)
   const firedRef = useRef(fired)
+  /** 撤销栈：每笔开始前拍一张当前釉层的快照（只拷那一张图的两个字节数组） */
+  const undoRef = useRef<Array<{ key: string; ids: Uint8Array; thickness: Uint8Array }>>([])
+  const [undoCount, setUndoCount] = useState(0)
   /** 过场句柄：只活一次，开场建、收尾（或卸载）销毁 */
   const cutsceneRef = useRef<FiringCutscene | null>(null)
   /** 过场的启动器：需要 studio / 整身 / 釉层，只有 useStudio 的闭包里拿得到 */
@@ -60,6 +65,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   }, [tool, size, ready])
 
   useStudio((studio) => {
+    studioRef.current = studio
     const parts = acquirePartRig(studio)
     const layers = restoreLayers(session.s6_glaze)
     let disposed = false
@@ -135,6 +141,10 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
 
     type Hit = { mesh: THREE.Mesh; point: THREE.Vector3; normal: THREE.Vector3; uv: { u: number; v: number } }
 
+    // 射线拾取是这里最贵的一步（蒙皮网格逐三角形求交）。命中过的网格缓存下来先测：
+    // 连续刷同一块布料时只测那一块，不必每次都扫全部网格。
+    let lastHitMesh: THREE.Mesh | null = null
+
     const hitAt = (clientX: number, clientY: number): Hit | null => {
       if (!canvas) return null
       const rect = canvas.getBoundingClientRect()
@@ -143,10 +153,25 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       raycaster.setFromCamera(ndc, studio.camera)
       const rig = rigRef.current
       if (!rig) return null
+      if (lastHitMesh && lastHitMesh.visible) {
+        const cached = raycaster.intersectObject(lastHitMesh, false)[0]
+        if (cached?.uv) {
+          return {
+            mesh: lastHitMesh,
+            point: cached.point.clone(),
+            normal: cached.face ? cached.face.normal.clone().transformDirection(lastHitMesh.matrixWorld) : new THREE.Vector3(0, 1, 0),
+            uv: { u: cached.uv.x, v: cached.uv.y },
+          }
+        }
+      }
       const meshes = rig.targets.filter((m) => m.visible)
       if (meshes.length === 0) return null
       const hit = raycaster.intersectObjects(meshes, false)[0]
-      if (!hit || !hit.uv) return null
+      if (!hit || !hit.uv) {
+        lastHitMesh = null
+        return null
+      }
+      lastHitMesh = hit.object as THREE.Mesh
       return {
         mesh: hit.object as THREE.Mesh,
         point: hit.point.clone(),
@@ -203,11 +228,24 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       }
       mode = 'paint'
       lastUv = hit.uv
+      // 落笔前拍快照：撤销（Ctrl+Z / 撤销按钮）回到这一笔之前
+      const snap = rigRef.current.snapshot(hit.mesh)
+      if (snap) {
+        undoRef.current.push(snap)
+        if (undoRef.current.length > 8) undoRef.current.shift()
+        setUndoCount(undoRef.current.length)
+      }
       rigRef.current.beginOn(hit.mesh)
       applyTool(hit)
     }
 
-    const onMove = (e: PointerEvent) => {
+    // 指针事件按 rAF 合并：一帧最多拾取一次、最多落一笔。不合并的话每个 pointermove
+    // 都要跑一次蒙皮网格逐三角形求交，刷起来会明显卡顿。
+    let pendingMove: PointerEvent | null = null
+    let moveFrame = 0
+    let lastHoverAt = 0
+
+    const handleMove = (e: PointerEvent) => {
       if (mode !== 'none' && e.buttons === 0) {
         onUp()
         return
@@ -222,11 +260,26 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         if (hit) extend(hit)
         return
       }
+      // 悬停只更新光标：限到 ~25Hz，够跟手，又不跟刷釉抢射线预算
+      const now = performance.now()
+      if (now - lastHoverAt < 40) return
+      lastHoverAt = now
       const rig = rigRef.current
       if (!rig || firedRef.current) return
       const hit = hitAt(e.clientX, e.clientY)
       if (hit) rig.setCursor(hit.mesh, hit.point, hit.normal, brushUvRadius(sizeRef.current))
       else rig.hideCursor()
+    }
+
+    const onMove = (e: PointerEvent) => {
+      pendingMove = e
+      if (moveFrame) return
+      moveFrame = requestAnimationFrame(() => {
+        moveFrame = 0
+        const ev = pendingMove
+        pendingMove = null
+        if (ev) handleMove(ev)
+      })
     }
 
     const onUp = (e?: PointerEvent) => {
@@ -236,6 +289,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       }
       mode = 'none'
       lastUv = null
+      pendingMove = null
       if (e) {
         try {
           canvas?.releasePointerCapture(e.pointerId)
@@ -270,6 +324,8 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       cutsceneRef.current?.dispose()
       cutsceneRef.current = null
       startRef.current = null
+      pendingMove = null
+      if (moveFrame) cancelAnimationFrame(moveFrame)
       canvas?.removeEventListener('pointerdown', onDown)
       canvas?.removeEventListener('pointermove', onMove)
       canvas?.removeEventListener('pointerup', onUp)
@@ -287,6 +343,31 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
       setReady(false)
     }
   })
+
+  /** 撤销上一笔：把落笔前的快照写回去并重绘（#42） */
+  function undo() {
+    const rig = rigRef.current
+    const snap = undoRef.current.pop()
+    if (!rig || !snap) return
+    rig.restore(snap)
+    setUndoCount(undoRef.current.length)
+    store.setGlaze(rig.layers)
+    setPainted(hasPaint(rig.layers))
+  }
+
+  // Ctrl / Cmd + Z：烧制中与烧成后不响应
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return
+      if (firedRef.current || !rigRef.current) return
+      e.preventDefault()
+      undo()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // undo 只读 ref 与 setState，挂一次就够
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function fireNow() {
     const rig = rigRef.current
@@ -315,6 +396,8 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     setShowResult(false)
     store.clearGlaze()
     setPainted(false)
+    undoRef.current = []
+    setUndoCount(0)
   }
 
   return (
@@ -348,21 +431,52 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
               <span>{t(`glaze.${g.key}`)}</span>
             </button>
           ))}
+        </div>
+
+        {/* 材料与工具分开：露胎是橡皮、不是第六罐釉；视角也要有看得见的按钮 */}
+        <div className="glaze-tools" aria-label={t('glaze.tools')}>
           <button
             type="button"
-            role="radio"
-            aria-checked={tool === BARE_ID}
-            className={`glaze-jar${tool === BARE_ID ? ' is-on' : ''}`}
+            aria-pressed={tool === BARE_ID}
+            className={`glaze-tool${tool === BARE_ID ? ' is-on' : ''}`}
             disabled={!ready || fired || firing}
             onClick={() => setTool(BARE_ID)}
           >
             <i className="jar-chip is-bare" aria-hidden="true" />
             <span>{t('glaze.erase')}</span>
           </button>
+          <button
+            type="button"
+            className="glaze-tool"
+            disabled={!ready || fired || firing || undoCount === 0}
+            onClick={undo}
+          >
+            {t('glaze.undo')}
+          </button>
+          <button
+            type="button"
+            className="glaze-tool"
+            disabled={!ready || fired || firing}
+            aria-label={t('glaze.rotate.left')}
+            onClick={() => studioRef.current?.orbitBy(220, 0)}
+          >
+            ⟲
+          </button>
+          <button
+            type="button"
+            className="glaze-tool"
+            disabled={!ready || fired || firing}
+            aria-label={t('glaze.rotate.right')}
+            onClick={() => studioRef.current?.orbitBy(-220, 0)}
+          >
+            ⟳
+          </button>
         </div>
 
         <label className="glaze-brush">
-          <span>{t('glaze.brush')}</span>
+          <span>
+            {t('glaze.brush')} · {Math.round(brushUvRadius(size) * GLAZE_CANVAS)} px
+          </span>
           <input
             type="range"
             min={0}
@@ -376,6 +490,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         </label>
 
         <p className="glaze-tip">{f('glaze.tip', { n: MAX_LAYERS })}</p>
+        {ready && !painted && !fired && <p className="glaze-tip">{t('glaze.fire.locked')}</p>}
 
         <div className="actions">
           <button type="button" className="ghost" disabled={!ready || fired || firing || !painted} onClick={clearAll}>

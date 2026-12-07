@@ -576,6 +576,38 @@ button:disabled {
   cursor: default;
 }
 
+/* 工具行：露胎（橡皮）与转视角按钮，和「釉罐」分开 */
+.glaze-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.glaze-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.glaze-tool.is-on {
+  border-color: var(--accent);
+  background: rgba(200, 102, 63, 0.18);
+}
+
+.glaze-tool:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .jar-chip {
   flex: none;
   width: 18px;
