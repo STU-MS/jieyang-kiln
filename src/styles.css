@@ -576,6 +576,20 @@ button:disabled {
   cursor: default;
 }
 
+/* 调试帧率（URL 带 ?fps）：只在开发走查时出现 */
+.fps-meter {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 20;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #9fe08f;
+  font: 12px/1.4 ui-monospace, monospace;
+  pointer-events: none;
+}
+
 /* 工具行：露胎（橡皮）与转视角按钮，和「釉罐」分开 */
 .glaze-tools {
   display: flex;

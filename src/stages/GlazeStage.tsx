@@ -38,6 +38,9 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
   const [firing, setFiring] = useState(false)
   const [painted, setPainted] = useState(false)
   const [showResult, setShowResult] = useState(false)
+  /** 调试用：URL 带 ?fps 时显示帧率，方便判断刷釉卡在哪 */
+  const [showFps] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('fps'))
+  const [fps, setFps] = useState(0)
 
   const rigRef = useRef<GlazeRig | null>(null)
   const outfitRef = useRef<OutfitRig | null>(null)
@@ -63,6 +66,25 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     if (!ready) return
     rigRef.current?.hideCursor()
   }, [tool, size, ready])
+
+  // ?fps：半秒统计一次帧率
+  useEffect(() => {
+    if (!showFps) return
+    let raf = 0
+    let frames = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      frames++
+      if (now - last >= 500) {
+        setFps(Math.round((frames * 1000) / (now - last)))
+        frames = 0
+        last = now
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [showFps])
 
   useStudio((studio) => {
     studioRef.current = studio
@@ -244,6 +266,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
     let pendingMove: PointerEvent | null = null
     let moveFrame = 0
     let lastHoverAt = 0
+    let lastPaintAt = 0
 
     const handleMove = (e: PointerEvent) => {
       if (mode !== 'none' && e.buttons === 0) {
@@ -256,6 +279,11 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
         return
       }
       if (mode === 'paint') {
+        // 落笔限到 ~30Hz：每一笔都要重传一次釉层贴图，60Hz 会把带宽吃满。
+        // 笔迹仍然连续——paintLine 会从上一笔的 UV 补间过来。
+        const now = performance.now()
+        if (now - lastPaintAt < 33) return
+        lastPaintAt = now
         const hit = hitAt(e.clientX, e.clientY)
         if (hit) extend(hit)
         return
@@ -402,6 +430,7 @@ export function GlazeStage({ onBack }: { onBack: () => void }) {
 
   return (
     <>
+      {showFps && <div className="fps-meter">{fps} fps</div>}
       <div className="stage">
         <div className="stage-head">
           <h1>{t('glaze.title')}</h1>
